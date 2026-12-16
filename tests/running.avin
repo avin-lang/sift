@@ -1,0 +1,124 @@
+module tests
+
+import sift
+import sift.Field
+
+@test("first row is both data and an ordered number and string schema")
+implicitRows()
+  val r = sift.SiftReader()
+  val first = must(r.push("id:1 name: \"Alice Smith\"")).get
+  assert(first.get("id") == Some(sift.Integer(1)))
+  assert(r.schema == [Field("id", "number"), Field("name", "string")])
+  assert(r.running)
+  assert(must(r.push("2 bob")).get.get("name") == Some(sift.Text("bob")))
+  assert(must(r.push("2.5 Carol")).get.get("id") == Some(sift.Float(2.5)))
+  assert(!r.push("3d Bob").isOk)
+  assert(!r.push("three Bob").isOk)
+  assert(!r.push("3").isOk)
+  assert(!r.push("3 Bob extra").isOk)
+
+@test("null starts as a type and widens to a nullable type in either direction")
+widening()
+  val r = sift.SiftReader()
+  must(r.push("id: 1 email: null"))
+  assert(r.schema(1) == Field("email", "null"))
+  must(r.push("2 null"))
+  assert(r.schema(1) == Field("email", "null"))
+  must(r.push("null a@example.org"))
+  assert(r.schema == [Field("id", "number", true), Field("email", "string", true)])
+  must(r.push("4.5 null"))
+  assert(!r.push("true null").isOk)
+  assert(!r.push("5 false").isOk)
+  assert(!r.push("6 _").isOk)
+
+@test("failed rows do not partially widen or replace the running schema")
+rollback()
+  val r = sift.SiftReader()
+  must(r.push("a: null b: 1"))
+  val initial = r.schema
+  for bad in ["1 hello", "1", "1 2 extra", "x: 1 x: 2", "b: ["]
+    assert(!r.push(bad).isOk)
+    assert(r.schema == initial)
+  must(r.push("ok 2"))
+  assert(r.schema(0) == Field("a", "string", true))
+
+@test("explicit null and number remain strict with defaults and named schemas")
+strictNull()
+  val r = sift.SiftReader()
+  must(r.push("a: 1"))
+  must(r.push("@schema strict = n:number fixed:null=null"))
+  assert(r.running)
+  must(r.push("@use strict"))
+  assert(!r.running)
+  must(r.push("1.5 null"))
+  must(r.push("2"))
+  assert(!r.push("3 text").isOk)
+  assert(!r.push("null null").isOk)
+  assert(!r.push("x: true").isOk)
+  assert(!r.push("@schema n:null=false").isOk)
+  must(r.push("@schema"))
+  assert(!r.running && r.schema.isEmpty)
+  assert(!r.push("4 null").isOk)
+
+@test("key detection skips quoted colons, timestamps, arrays, maps and tags")
+firstColumn()
+  for (first, second) in [
+    ("\"a:b\"", "\"c:d\""),
+    ("2026-01-01T12:34:00Z", "2026-01-01T00:00:00+05:30"),
+    ("[1]", "[{x: 1}]"),
+    ("{a: 1}", "{b: 2}"),
+    ("!x 1", "!y {b: 2}"),
+    ("b64\"QQ==\"", "b64\"Qg==\""),
+    ("\"a\"", "\"\"\"first:\nsecond\"\"\"")
+  ]
+    val rows = must(sift.parse("v: " + first + " n: 1\n" + second + " 2"))
+    assert(rows(1).get("n") == Some(sift.Integer(2)))
+
+@test("fresh records replace the layout and directives preserve it")
+replacement()
+  val rows = must(
+    sift.parse("a: 1\n# note\n@meta source: log\n@const n 2\n$n\n\"full name\": Bob\nSue\nx: null\nfalse\nnull")
+  )
+  assertEq(rows.length, 7)
+  assert(rows(1).get("a") == Some(sift.Integer(2)))
+  assert(rows(3).get("full name") == Some(sift.Text("Sue")))
+  assert(rows(5).get("x") == Some(sift.Bool(false)))
+
+@test("running writer emits positional rows and explicit checkpoints")
+runningWriter()
+  val rows = must(sift.parse("id: 1 email: null\n2 Bob\n3 null\nlabel: A\nB"))
+  val text = must(sift.write(rows, running = true))
+  assertEq(text, "id: 1 email: null\n2 Bob\n3 null\nlabel: A\nB\n")
+  assert(must(sift.parse(text)) == rows)
+  assert(must(sift.write(rows)).contains("id: 2 email: Bob"))
+  val w = sift.SiftWriter(running = true)
+  must(w.write(rows(0)))
+  assertEq(must(w.write(rows(1), checkpoint = true)), "id: 2 email: Bob\n")
+  assert(w.schema(1) == Field("email", "string"))
+  must(w.define([Field("email", "null")]))
+  assert(!w.write(rows(1), checkpoint = true).isOk)
+  assert(!w.write(sift.Obj([(sift.Text("email"), sift.Text("bad"))])).isOk)
+
+@test("empty records and empty map values are distinct")
+emptyRows()
+  val rows = must(sift.parse("m: {a: 1}\nm: {}\n{}\nx: 1"))
+  assert(must(sift.parse(must(sift.write(rows, running = true)))) == rows)
+  assert(!sift.parse("1: A\nB").isOk)
+
+@test("typed pull reader handles sparse positional data")
+runningTyped()
+  val text = "item: null\n1\nnull\n2"
+  val input = sift.SiftInput(SplitInput(text.utf8, 7))
+  for row in [None, Some(1), None, Some(2)]
+    assert(must(input.nextAs[Envelope[Option[int]]]()).get.item == row)
+  assert(must(input.next()) == None)
+
+@test("running writer preserves key order and checks same-layout type changes")
+writerOrder()
+  val rows = must(sift.parse("a: 1 b: true\nb: false a: 2"))
+  assert(must(sift.parse(must(sift.write(rows, running = true)))) == rows)
+  val w = sift.SiftWriter(running = true)
+  must(w.write(rows(0)))
+  val changed = must(sift.parse("a: text b: false"))(0)
+  assert(!w.write(changed).isOk)
+  assertEq(must(w.write(changed, checkpoint = true)), "a: text b: false\n")

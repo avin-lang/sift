@@ -1,0 +1,108 @@
+module tests
+
+import sift
+import sift.{Value, Field}
+import avin.io
+
+// A source that fails inside a record and then offers a syntactically valid suffix.
+class Interrupted(): io.Reader
+  var calls = 0
+  override read(max: int) -> Result[Array[byte], io.IoError]
+    calls += 1
+    calls match
+      1 -> Ok("prefix: ".utf8)
+      2 -> Err(io.IoError(io.Other("interrupted")))
+      3 -> Ok("suffix: 3\n".utf8)
+      _ -> Ok(Array.empty[byte]())
+
+@test("an interrupted record cannot become a different record on retry")
+interruptedRead()
+  val source = Interrupted()
+  val r = sift.SiftInput(source)
+  assert(r.next() == Err("interrupted"))
+  assert(r.next() == Err("interrupted"))
+  assertEq(source.calls, 2)
+
+@test("an oversized line cannot deliver its suffix on retry")
+oversizedRetry()
+  val r = sift.SiftInput(SplitInput("xxxxa: 1\n".utf8, 4), sift.Limits(recordBytes = 4))
+  assert(r.next() == Err("line too large"))
+  assert(r.next() == Err("line too large"))
+
+@test("a syntax error stops pull reads before subsequent directives")
+malformedRetry()
+  val r = sift.SiftInput(SplitInput("x: [1\n@schema y:int\n5\n".utf8, 1))
+  val result = r.next()
+  assert(!result.isOk)
+  assert(r.next() == result)
+  assert(r.reader.schema.isEmpty)
+
+@test("invalid UTF-8 at the end stays an error on repeated reads")
+utf8Retry()
+  val bad: Vector[byte] = [0x61, 0x3a, 0x20, 0xf0, 0x80]
+  val r = sift.SiftInput(SplitInput(bad.toArray(), 3))
+  assert(r.next() == Err("invalid UTF-8"))
+  assert(r.next() == Err("invalid UTF-8"))
+
+@test("typed mismatch consumes one complete record and preserves framing")
+typedRetry()
+  val r = sift.SiftInput(SplitInput("item: bad\nitem: 5".utf8, 2))
+  assert(!r.nextAs[Envelope[int]]().isOk)
+  assertEq(must(r.nextAs[Envelope[int]]()).get.item, 5)
+  assert(must(r.next()) == None)
+
+@test("every truncated prefix of an object fails at EOF")
+truncations()
+  val line = "x: {k: [b64\"QQ==\" {v: \"abc\\n\"} true] z: !tag 1}"
+  var i = 1
+  while i < line.byteLength
+    val partial = line.sliceUntil(i)
+    if sift.parse(partial).isOk then fail("accepted " + partial)
+    assert(!sift.SiftInput(SplitInput(partial.utf8, 0)).next().isOk)
+    i += 1
+  assert(sift.parse(line).isOk)
+
+@test("multiline default consumes apparent declarations as text")
+multilineDefault()
+  val r = sift.SiftReader()
+  must(r.push("@schema x:int"))
+  must(r.push("@schema named = body:string=\"\"\"a"))
+  must(r.push("@schema"))
+  assert(r.schema == [Field("x", "int")])
+  must(r.push("b\"\"\""))
+  assert(r.schema == [Field("x", "int")])
+  must(r.push("@use named"))
+  assert(must(r.push("_")).get.get("body") == Some(sift.Text("a\n@schema\nb")))
+
+@test("multiline constants expand inside tags and nested defaults")
+multilineConstant()
+  val rows = must(sift.parse("@const t \"\"\"first\n# second\nlast\"\"\"\n@schema k:map={note: !text $t}\n_"))
+  val obj = rows(0).get("k").get
+  assert(obj.get("note") == Some(sift.Tagged("text", sift.Text("first\n# second\nlast"))))
+
+@test("named layout defaults distinguish explicit null, quoted underscore and omission")
+omittedAndNull()
+  val r = sift.SiftReader()
+  must(r.push("@schema n = x:string?=fallback y:bool?=true"))
+  must(r.push("@use n"))
+  for (line, expected) in [
+    ("_", "x: fallback y: true"),
+    ("null _", "x: null y: true"),
+    ("\"_\" null", "x: \"_\" y: null")
+  ]
+    assert(must(r.push(line)).get == must(sift.parse(expected))(0))
+
+@test("schema composition retains declaration order and typed defaults")
+schemaChain()
+  val text = "@schema a = a:int=1\n@schema b = b:int=2 ...a\n@schema c = ...b c:int=3\n@use c\n_ 7\n9 _ 4"
+  assert(must(sift.parse(text)) == must(sift.parse("b: 2 a: 7 c: 3\nb: 9 a: 1 c: 4")))
+
+@test("invalid composition leaves an earlier definition usable")
+badSpread()
+  val r = sift.SiftReader()
+  must(r.push("@schema a = id:int"))
+  for bad in ["@schema b = ...a ...a", "@schema b = ...b", "@schema b = ...missing", "@schema b = ...a id:string"]
+    assert(!r.push(bad).isOk)
+  must(r.push("@schema b = ...a name:string"))
+  must(r.push("@use b"))
+  assert(must(r.push("1 Bob")).get.get("name") == Some(sift.Text("Bob")))

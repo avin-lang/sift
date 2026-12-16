@@ -1,0 +1,93 @@
+module tests
+
+import sift
+import sift.{Field, Value}
+
+@test("empty and directive-only byte streams reach EOF without a phantom row")
+emptyInput()
+  for text in ["", "\n", "\r\n\r\n", "# none\n", "@version 1\n@schema id:int\n", "@meta k: v"]
+    val stream = sift.SiftInput(SplitInput(text.utf8, 0))
+    assert(must(stream.next()) == None)
+    assert(must(stream.next()) == None)
+    assert(must(sift.parse(text)).isEmpty)
+
+@test("tag nesting counts each layer on input and output")
+tagDepth()
+  val limits = sift.Limits(depth = 1)
+  val shallow = "x: !a 1"
+  val deep = "x: !a !b 1"
+  assertEq(must(sift.write(must(sift.parse(shallow, limits)), limits)), shallow + "\n")
+  assert(!sift.parse(deep, limits).isOk)
+  assert(sift.write(must(sift.parse(deep)), limits) == Err("nesting limit exceeded"))
+
+@test("tag nesting through reused constants counts each layer")
+tagReferences()
+  val input = "@const a !a 1\nx: !b $a"
+  assert(!sift.parse(input, sift.Limits(depth = 1)).isOk)
+  assertEq(must(sift.write(must(sift.parse(input, sift.Limits(depth = 2))))), "x: !b !a 1\n")
+
+@test("a triple-quoted opening needs space for another physical line")
+openingLimit()
+  val start = "x: \"\"\"abc"
+  val r = sift.SiftReader(sift.Limits(recordBytes = start.byteLength))
+  assert(!r.push(start).isOk)
+  assert(r.finish().isOk)
+
+@test("multiline overflow discards all fragments before a known new boundary")
+discardPartial()
+  for middle in ["123456", "1234567"]
+    val r = sift.SiftReader(sift.Limits(recordBytes = 13))
+    must(r.push("x: \"\"\""))
+    assert(!r.push(middle).isOk)
+    assert(r.finish().isOk)
+    assert(must(r.push("y: 3")).get.get("y") == Some(sift.Integer(3)))
+
+@test("an oversized closing line must never contaminate a new record")
+closingLimit()
+  val r = sift.SiftReader(sift.Limits(recordBytes = 12))
+  must(r.push("x: \"\"\""))
+  assert(!r.push("abc\"\"\"").isOk)
+  assert(r.finish().isOk)
+  assert(must(r.push("x: 2")).get.get("x") == Some(sift.Integer(2)))
+
+@test("writer rejects invalid schema names without losing the old schema")
+invalidLayoutNames()
+  val w = sift.SiftWriter()
+  must(w.define([Field("a", "int")]))
+  for name in ["!", "@name", "1name", "name with spaces", "name\n@schema", "x=y", "a:b"]
+    assert(w.define([Field("x")], name) == Err("invalid schema name"))
+    assert(w.schema == [Field("a", "int")])
+
+@test("writer spells nullable types and explicit null defaults distinctly")
+nullableSpelling()
+  val w = sift.SiftWriter()
+  val fields = [Field("a", "number", true, Some(sift.Null)), Field("b", "string", true, Some(sift.Text("null")))]
+  val header = must(w.define(fields, "layout"))
+  assertEq(header, "@schema layout = a:number?=null b:string?=\"null\"\n")
+  val use = must(w.use("layout"))
+  assert(w.schema == fields)
+  val empty = must(sift.parse("{}"))(0)
+  val omitted = must(w.write(empty))
+  assertEq(omitted, "_ _\n")
+  assert(must(sift.parse(header + use + omitted)) == must(sift.parse("a: null b: \"null\"")))
+
+@test("malformed multiline defaults leave the old schema and release their name")
+badMultiline()
+  val r = sift.SiftReader()
+  must(r.push("@schema old:bool"))
+  must(r.push("@schema temp = n:int=\"\"\"bad"))
+  assert(!r.push("default\"\"\"").isOk)
+  assert(must(r.push("true")).get.get("old") == Some(sift.Bool(true)))
+  must(r.push("@schema temp = n:int=3"))
+  must(r.push("@use temp"))
+  assert(must(r.push("_")).get.get("n") == Some(sift.Integer(3)))
+
+@test("quoted reserved values never trigger directives or references")
+reserved()
+  val tokens = [
+    "@schema", "@use", "@const", "$x", "true", "false", "null", "1e999", "0x01", "!custom", "_", "a:b", "#",
+    "2024-01-01"
+  ]
+  for text in tokens
+    val item = sift.Obj([(sift.Text(text), sift.Text(text))])
+    assert(must(sift.parse(must(sift.write([item, item], running = true)))) == [item, item])

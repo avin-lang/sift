@@ -1,0 +1,99 @@
+module tests
+
+import sift
+import sift.Value
+
+// Reproducible across machines. Wrapping is intentional in this generator.
+private class Samples(var state: long)
+  next() -> long
+    state = state *% 6364136223846793005 +% 1442695040888963407
+    state
+
+  pick(n: int) -> int = int(((next() & long.MaxValue) >> 16) % long(n))
+
+  text() -> string
+    val parts = [
+      "", " ", "#", "$", ":", "!", "null", "true", "0x", "\"", "\\", "\r", "\n", "\t", "雪", "😀", "a", "_", "@",
+      "\"\"\"", "1e9", "[]", "}", "0", "e", "-", "[", "]", "{", ",", "?", "="
+    ]
+    var s = ""
+    var count = pick(12)
+    while count > 0
+      s += parts(pick(parts.length))
+      count -= 1
+    s
+
+  tree(depth: int) -> Value
+    val k = pick(if depth == 0 then 6 else 9)
+    k match
+      0 -> sift.Null
+      1 -> sift.Bool(pick(2) == 0)
+      2 -> sift.Integer(next())
+      3 -> sift.Text(text())
+      4 -> sift.Binary(text().utf8.toVector)
+      5 -> sift.Float(real(next()) / 7.0)
+      6 -> sift.Tagged("custom", tree(depth - 1))
+      7 -> sift.SeqValue([tree(depth - 1), tree(depth - 1)])
+      _ -> sift.Obj([(sift.Text(text()), tree(depth - 1)), (sift.Integer(next()), tree(depth - 1))])
+
+@test("generated trees and arbitrary string keys survive two passes")
+trees()
+  val g = Samples(119)
+  var i = 0
+  while i < 500
+    val row = sift.Obj([(sift.Text(g.text()), g.tree(5))])
+    val output = must(sift.write([row]))
+    val decoded = must(sift.parse(output))
+    if decoded(0) != row then fail(s"case $i changed: $output")
+    assertEq(must(sift.write(decoded)), output)
+    i += 1
+
+@test("mutated input either reports an error or produces rewritable rows")
+mutations()
+  val g = Samples(371)
+  var i = 0
+  while i < 2000
+    val candidate = g.text()
+    for s in [candidate, "x: " + candidate, "@schema " + candidate + "\n1"]
+      if sift.parse(s) is Ok(rows)
+        if must(sift.parse(must(sift.write(rows)))) != rows then fail(s"case $i: $s")
+    i += 1
+
+@test("finite binary64 bit patterns survive decimal writing")
+floatBits()
+  val g = Samples(1234567)
+  var i = 0
+  while i < 1000
+    val bits = if i == 0 then long.MinValue else g.next()
+    val x = real.fromBits(bits)
+    if x.isFinite
+      val out = must(sift.codec[real]().encode(x))
+      val y = must(sift.codec[real]().decode(out))
+      if y.toBits != bits then fail(s"bits $bits changed to ${y.toBits} via $out")
+    i += 1
+
+@test("canonical byte order is stable under permutations of generated trees")
+canonicalTrees()
+  val g = Samples(761)
+  var i = 0
+  while i < 500
+    val left = (sift.Text("A" + g.text()), g.tree(5))
+    val right = (sift.Text("B" + g.text()), g.tree(5))
+    val first = must(sift.write([sift.Obj([left, right])], canonical = true))
+    val second = must(sift.write([sift.Obj([right, left])], canonical = true))
+    assertEq(first, second)
+    assertEq(must(sift.canonicalize(first)), first)
+    i += 1
+
+@test("canonical real spelling preserves every sampled finite nonzero bit pattern")
+canonicalBits()
+  val g = Samples(883)
+  val c = sift.codec[real]()
+  var i = 0
+  while i < 1000
+    val x = real.fromBits(g.next())
+    if x.isFinite && x != 0.0
+      val wire = must(c.encode(x, canonical = true))
+      assertEq(must(c.decode(wire)).toBits, x.toBits)
+      assertEq(must(sift.canonicalize(wire)), wire)
+    i += 1

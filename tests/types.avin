@@ -1,0 +1,311 @@
+module tests
+
+import sift
+import sift.{Value, SiftEncoder, SiftDecoder}
+import avin.time.{Time, DateTime, Period, Zoned}
+import avin.uuid.Uuid
+
+data Envelope[A](item: A) derives SiftEncoder, SiftDecoder
+
+private cycle[A: SiftEncoder & SiftDecoder](a: A) -> A =
+  must(sift.decode[Envelope[A]](must(sift.encode(Envelope(a))))).item
+
+private verify[A: SiftEncoder & SiftDecoder](s: string)
+  val row = must(sift.decode[Envelope[A]]("item: " + s))
+  val copied = cycle(row.item)
+  assert(copied.toSift() == row.item.toSift())
+
+@test("nested options and escaped custom tags")
+nestedOptions()
+  val xs: Vector[Option[Option[Option[int]]]] = [None, Some(None), Some(Some(None)), Some(Some(Some(3)))]
+  assert(cycle(xs) == xs)
+  val ys: Vector[Option[Value]] = [None, Some(sift.Null), Some(sift.Tagged("some", sift.Null))]
+  assert(cycle(ys) == ys)
+
+@test("choice tags preserve both sides and distinguish data errors")
+choices()
+  val sides: Vector[Either[int, int]] = [Left(5), Right(5)]
+  assert(cycle(sides) == sides)
+  val outcomes: Vector[Result[unit, string]] = [Ok(()), Err("failure")]
+  assert(cycle(outcomes) == outcomes)
+  assert(!sift.decode[Envelope[Either[int, int]]]("item: !ok 1").isOk)
+  assert(!sift.decode[Envelope[Result[int, int]]]("item: !err true").isOk)
+
+@test("tuple adapters require exactly the expected arity and types")
+pairs()
+  assert(must(sift.asPair[int, string](sift.pair((7, "a")))) == (7, "a"))
+  assert(!sift.asPair[int, int](sift.pair((7, "a"))).isOk)
+  assert(!sift.asPair[int, int](sift.SeqValue([])).isOk)
+
+@test("generic and binary arrays keep different representations")
+arrays()
+  val bytes = "abc".utf8
+  assertEq(bytes.toSift().kind, "binary")
+  assert(cycle(bytes).toVector == bytes.toVector)
+  val arr = [Some(1), None, Some(2)].toArray()
+  assertEq(arr.toSift().kind, "array")
+  assert(cycle(arr).toVector == arr.toVector)
+  assert(!sift.decode[Envelope[Array[int]]]("item: b64\"AA==\"").isOk)
+
+@test("big integer exact magnitude and invalid encodings")
+bigInts()
+  for n in ["0", "-1", "9223372036854775808", "-12345678901234567890123456789012345678901234567890"]
+    assert(cycle(BigInt(n)) == BigInt(n))
+  for bad in ["1.0", "!bigint 1", "!bigint \"0.5\"", "!bigint \"\""]
+    assert(!sift.decode[Envelope[BigInt]]("item: " + bad).isOk)
+
+@test("arbitrary signed widths use explicit conversion")
+oddWidths()
+  assert(must(sift.asSigned[i257](sift.signed(i257.MinValue))) == i257.MinValue)
+  assert(must(sift.asSigned[i5](sift.Integer(-16))) == i5.MinValue)
+  assert(!sift.asSigned[i5](sift.Integer(16)).isOk)
+
+@test("typed decoding reports path, size and missing fields")
+errors()
+  assert(!sift.decode[Envelope[int]]("").isOk)
+  assert(!sift.decode[Envelope[int]]("item: 1\nitem: 2").isOk)
+  assert(!sift.decode[Envelope[int]]("other: 2").isOk)
+  sift.decode[Envelope[Vector[Map[string, int]]]]("item: [{x: 1} {x: bad}]") match
+    Err(e) -> assert(e.contains("item") && e.contains("[1]") && e.contains("value[0]"))
+    Ok(_) -> fail("expected type mismatch")
+
+@test("i1 limits round trip without narrowing")
+boundsi1()
+  assert(cycle(i1.MinValue) == i1.MinValue)
+  assert(cycle(i1.MaxValue) == i1.MaxValue)
+  assert(!sift.decode[Envelope[i1]]("item: !bigint \"" + (BigInt(i1.MaxValue) + 1).toString() + "\"").isOk)
+
+@test("i8 limits round trip without narrowing")
+boundsi8()
+  assert(cycle(i8.MinValue) == i8.MinValue)
+  assert(cycle(i8.MaxValue) == i8.MaxValue)
+  assert(!sift.decode[Envelope[i8]]("item: !bigint \"" + (BigInt(i8.MaxValue) + 1).toString() + "\"").isOk)
+
+@test("i16 limits round trip without narrowing")
+boundsi16()
+  assert(cycle(i16.MinValue) == i16.MinValue)
+  assert(cycle(i16.MaxValue) == i16.MaxValue)
+  assert(!sift.decode[Envelope[i16]]("item: !bigint \"" + (BigInt(i16.MaxValue) + 1).toString() + "\"").isOk)
+
+@test("int limits round trip without narrowing")
+boundsint()
+  assert(cycle(int.MinValue) == int.MinValue)
+  assert(cycle(int.MaxValue) == int.MaxValue)
+  assert(!sift.decode[Envelope[int]]("item: !bigint \"" + (BigInt(int.MaxValue) + 1).toString() + "\"").isOk)
+
+@test("long limits round trip without narrowing")
+boundslong()
+  assert(cycle(long.MinValue) == long.MinValue)
+  assert(cycle(long.MaxValue) == long.MaxValue)
+  assert(!sift.decode[Envelope[long]]("item: !bigint \"" + (BigInt(long.MaxValue) + 1).toString() + "\"").isOk)
+
+@test("i128 limits round trip without narrowing")
+boundsi128()
+  assert(cycle(i128.MinValue) == i128.MinValue)
+  assert(cycle(i128.MaxValue) == i128.MaxValue)
+  assert(!sift.decode[Envelope[i128]]("item: !bigint \"" + (BigInt(i128.MaxValue) + 1).toString() + "\"").isOk)
+
+@test("i256 limits round trip without narrowing")
+boundsi256()
+  assert(cycle(i256.MinValue) == i256.MinValue)
+  assert(cycle(i256.MaxValue) == i256.MaxValue)
+  assert(!sift.decode[Envelope[i256]]("item: !bigint \"" + (BigInt(i256.MaxValue) + 1).toString() + "\"").isOk)
+
+@test("Queue preserves its elements across derived codecs")
+testQueue()
+  verify[Queue[int]]("[2 1]")
+  verify[Queue[int]]("[]")
+  assert(!sift.decode[Envelope[Queue[int]]]("item: [1 true]").isOk)
+
+@test("Deque preserves its elements across derived codecs")
+testDeque()
+  verify[Deque[int]]("[2 1]")
+  verify[Deque[int]]("[]")
+  assert(!sift.decode[Envelope[Deque[int]]]("item: [1 true]").isOk)
+
+@test("ArraySeq preserves its elements across derived codecs")
+testArraySeq()
+  verify[ArraySeq[int]]("[2 1]")
+  verify[ArraySeq[int]]("[]")
+  assert(!sift.decode[Envelope[ArraySeq[int]]]("item: [1 true]").isOk)
+
+@test("Buffer preserves its elements across derived codecs")
+testBuffer()
+  verify[Buffer[int]]("[2 1]")
+  verify[Buffer[int]]("[]")
+  assert(!sift.decode[Envelope[Buffer[int]]]("item: [1 true]").isOk)
+
+@test("Set preserves its elements across derived codecs")
+testSet()
+  verify[Set[int]]("[2 1]")
+  verify[Set[int]]("[]")
+  assert(!sift.decode[Envelope[Set[int]]]("item: [1 true]").isOk)
+
+@test("HashSet preserves its elements across derived codecs")
+testHashSet()
+  verify[HashSet[int]]("[2 1]")
+  verify[HashSet[int]]("[]")
+  assert(!sift.decode[Envelope[HashSet[int]]]("item: [1 true]").isOk)
+
+@test("TreeSet preserves its elements across derived codecs")
+testTreeSet()
+  verify[TreeSet[int]]("[2 1]")
+  verify[TreeSet[int]]("[]")
+  assert(!sift.decode[Envelope[TreeSet[int]]]("item: [1 true]").isOk)
+
+@test("OrderedSet preserves its elements across derived codecs")
+testOrderedSet()
+  verify[OrderedSet[int]]("[2 1]")
+  verify[OrderedSet[int]]("[]")
+  assert(!sift.decode[Envelope[OrderedSet[int]]]("item: [1 true]").isOk)
+
+@test("SeqSet preserves its elements across derived codecs")
+testSeqSet()
+  verify[SeqSet[int]]("[2 1]")
+  verify[SeqSet[int]]("[]")
+  assert(!sift.decode[Envelope[SeqSet[int]]]("item: [1 true]").isOk)
+
+@test("Map preserves its elements across derived codecs")
+testMap()
+  verify[Map[int, string]]("{2: two 1: one}")
+  verify[Map[int, string]]("{}")
+  assert(!sift.decode[Envelope[Map[int, string]]]("item: {k: one}").isOk)
+
+@test("HashMap preserves its elements across derived codecs")
+testHashMap()
+  verify[HashMap[int, string]]("{2: two 1: one}")
+  verify[HashMap[int, string]]("{}")
+  assert(!sift.decode[Envelope[HashMap[int, string]]]("item: {k: one}").isOk)
+
+@test("TreeMap preserves its elements across derived codecs")
+testTreeMap()
+  verify[TreeMap[int, string]]("{2: two 1: one}")
+  verify[TreeMap[int, string]]("{}")
+  assert(!sift.decode[Envelope[TreeMap[int, string]]]("item: {k: one}").isOk)
+
+@test("OrderedMap preserves its elements across derived codecs")
+testOrderedMap()
+  verify[OrderedMap[int, string]]("{2: two 1: one}")
+  verify[OrderedMap[int, string]]("{}")
+  assert(!sift.decode[Envelope[OrderedMap[int, string]]]("item: {k: one}").isOk)
+
+@test("SeqMap preserves its elements across derived codecs")
+testSeqMap()
+  verify[SeqMap[int, string]]("{2: two 1: one}")
+  verify[SeqMap[int, string]]("{}")
+  assert(!sift.decode[Envelope[SeqMap[int, string]]]("item: {k: one}").isOk)
+
+@test("Time tag validates payload")
+testTime()
+  verify[Time]("!time \"12:34:56.123456\"")
+  assert(!sift.decode[Envelope[Time]]("item: !time bad").isOk)
+
+@test("DateTime tag validates payload")
+testDateTime()
+  verify[DateTime]("!datetime \"2024-02-29T12:00:00\"")
+  assert(!sift.decode[Envelope[DateTime]]("item: !datetime bad").isOk)
+
+@test("Zoned tag validates payload")
+testZoned()
+  verify[Zoned]("!zoned \"2024-02-29T12:00:00Z\"")
+  assert(!sift.decode[Envelope[Zoned]]("item: !zoned bad").isOk)
+
+@test("Period tag validates payload")
+testPeriod()
+  verify[Period]("!period \"P2M3D\"")
+  assert(!sift.decode[Envelope[Period]]("item: !period bad").isOk)
+
+@test("Uuid tag validates payload")
+testUuid()
+  verify[Uuid]("!uuid \"123e4567-e89b-12d3-a456-426614174000\"")
+  assert(!sift.decode[Envelope[Uuid]]("item: !uuid bad").isOk)
+
+@test("period uses parseable ISO representation at the boundaries")
+periods()
+  for p in [Period(0, 0), Period(-14, 3), Period(17, -5), Period(int.MinValue, int.MaxValue)]
+    assert(cycle(p) == p)
+
+@test("abstract sequence decodes to an ordered collection")
+abstractSeq()
+  verify[Seq[string]]("[b a b]")
+
+@test("composed codecs support tuples, vectors and arbitrary integer widths")
+composed()
+  val c = sift.pairCodec(sift.integerCodec[i13](), sift.codec[string]()).vector()
+  val pairs: Vector[(i13, string)] = [(i13.MinValue, "min"), (i13.MaxValue, "max")]
+  assert(must(c.decode(must(c.encode(pairs)))) == pairs)
+  assert(!c.decode("value: [[4096 high]]").isOk)
+  assert(!c.decode("value: [[]]").isOk)
+  assert(!c.decode("other: []").isOk)
+  assert(!c.decode("value: []\nvalue: []").isOk)
+
+private packUnion(x: int | string) -> Value = x match
+  n: int -> n.toSift()
+  s: string -> s.toSift()
+
+private unpackUnion(v: Value) -> Result[int | string, string] = v match
+  sift.Text(s) -> Ok(s)
+  _ -> Ok(int.fromSift(v)?)
+
+@test("custom union adapter distinguishes numeric strings")
+unionAdapter()
+  val c = sift.Codec[int | string](packUnion, unpackUnion).vector()
+  val xs: Vector[int | string] = [1, "1"]
+  val copy = must(c.decode(must(c.encode(xs))))
+  assert(packUnion(copy(0)) == sift.Integer(1))
+  assert(packUnion(copy(1)) == sift.Text("1"))
+  assert(!c.decode("value: [true]").isOk)
+
+data Positive(n: int)
+
+private positive(n: int) -> Result[Positive, string] =
+  if n > 0 then Ok(Positive(n)) else Err("nonpositive")
+
+@test("custom domain codecs validate on input")
+validated()
+  val c = sift.codec[int]().transform[Positive](p -> p.n, positive)
+  assertEq(must(c.decode(must(c.encode(Positive(7))))).n, 7)
+  assert(c.decode("value: 0") == Err("nonpositive"))
+
+import sift.{SiftKey, SiftTag, SiftOmit}
+
+@SiftTag("kind")
+data Command derives SiftEncoder, SiftDecoder
+  @SiftKey("put") Put(@SiftKey("type") label: string, n: int)
+  Stop
+
+data Computed(a: int, @SiftOmit b: int = a + 1) derives SiftEncoder, SiftDecoder
+
+@test("custom discriminator, variant label and field key")
+names()
+  val c: Command = Put("record", 2)
+  assertEq(must(sift.encode(c)), "kind: put type: record n: 2\n")
+  assert(cycle(c) == c)
+  assert(must(sift.decode[Command]("kind: Stop")) == Stop)
+  assert(!sift.decode[Command]("type: Stop").isOk)
+
+@test("omitted field restores a dependent default and ignores input")
+omission()
+  assertEq(must(sift.encode(Computed(5, 100))), "a: 5\n")
+  assertEq(must(sift.decode[Computed]("b: 0 a: 7")).b, 8)
+
+@test("structural map keys use tagged pairs")
+compositeKeys()
+  val m: Map[Vector[int], string] = Map(([1, 2], "a"), ([2, 1], "b"))
+  assertEq(cycle(m)([2, 1]), "b")
+  assert(!sift.decode[Envelope[Map[int, string]]]("item: !entries [[1 a] [1 b]]").isOk)
+  assert(!sift.decode[Envelope[Map[int, string]]]("item: !entries [[1 a] [2]]").isOk)
+
+import avin.time.{Date, Instant}
+
+@test("extended years preserve the complete Date range")
+dateRange()
+  for day in [Date(int.MinValue), Date(int.MaxValue), Date(-900000)]
+    assert(cycle(day) == day)
+
+@test("extended years preserve the complete Instant range including keys")
+instantRange()
+  for instant in [Instant(long.MinValue), Instant(long.MaxValue)]
+    assert(cycle(instant) == instant)
+    val m: Map[Instant, bool] = Map((instant, true))
+    assert(cycle(m)(instant))

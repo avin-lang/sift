@@ -1,0 +1,115 @@
+module tests
+
+import sift
+import sift.{Field, Value}
+
+private golden(source: string, expected: string)
+  val actual = must(sift.canonicalize(source))
+  assertEq(actual, expected)
+  assertEq(must(sift.canonicalize(actual)), expected)
+
+@test("canonical bytes ignore field order, whitespace, quoting and integer base")
+equivalentRecords()
+  for input in [
+    "id: 1 name: Alice active: true",
+    "name: \"Alice\" active: true id: 0x01",
+    "active:true\tid:01 name:Alice # comment\r\n"
+  ]
+    golden(input, "active: true id: 1 name: Alice\n")
+
+@test("directives and running layouts resolve before keys are sorted")
+expandedRecords()
+  val input = "@version 1\n@meta source: app\n@const user Alice\n@schema u = id:int name:string active:bool=true\n@use u\n0x01 $user\n2 Bob false\n@schema\nz: 3 a: x\n4 y"
+  golden(input, "active: true id: 1 name: Alice\nactive: false id: 2 name: Bob\n" + "a: x z: 3\na: y z: 4\n")
+  assert(!sift.canonicalize("@use unknown\n1").isOk)
+  assertEq(must(sift.canonicalize("@schema u n:int\n@use u\n7", legacyNames = true)), "n: 7\n")
+
+@test("nested objects are ordered inside arrays and tags without moving elements")
+recursiveCanonical()
+  golden(
+    "z: [{z: 1 a: 2} {b: 3 a: 0}] a: !money {value: 1.00d currency: CAD}",
+    "a: !money {currency: CAD value: 1d} z: [{a: 2 z: 1} {a: 0 b: 3}]\n"
+  )
+
+@test("UTF-8 key order precedes quoting and preserves distinct Unicode spellings")
+unicodeOrder()
+  golden("雪: 4 é: 3 é: 2 \"z z\": 1 A: 0", "A: 0 é: 2 \"z z\": 1 é: 3 雪: 4\n")
+
+@test("typed keys use kind then canonical bytes")
+mixedKeys()
+  golden(
+    "m: {\"1\": s 1d: d 1.0: r true: y 2: b null: n 10: a}",
+    "m: {true: y 1d: d 10: a 2: b null: n 1.0: r \"1\": s}\n"
+  )
+
+@test("canonical scalars normalize offsets scales signs and duration units")
+scalarTokens()
+  golden(
+    "x: [+001 0xFF -0.0 1.00 1e6 0.000001 1.2300d -0.00d 1200.0d 1h b64\"YQ==\" 2024-03-01T01:00:00.120000+02:00]",
+    "x: [1 255 0.0 1.0 1e6 1e-6 1.23d 0d 1200d 3600000000us b64\"YQ==\" 2024-02-29T23:00:00.12Z]\n"
+  )
+
+@test("multiline content becomes escaped text and one LF")
+oneLine()
+  golden("x: \"\"\"one\r\ntwo\t#\"\"\"\r\n", "x: \"one\\r\\ntwo\\t#\"\n")
+  golden(
+    "x: [\"a@example.org\" \"1\" \"null\" \"hello\" \"@use\" \"$x\" \"_\" \"\" \"#\" \"a:b\"]",
+    "x: [a@example.org \"1\" \"null\" hello \"@use\" \"$x\" \"_\" \"\" \"#\" \"a:b\"]\n"
+  )
+
+@test("empty streams and records remain distinct")
+emptyCanonical()
+  golden("# comment\n@version 1\n", "")
+  golden("{}\n{}\n", "{}\n{}\n")
+
+@test("canonical output rejects directives, incompatible modes and invalid trees")
+canonicalErrors()
+  val w = sift.SiftWriter(canonical = true)
+  val row = must(sift.parse("z: 2 a: 1"))(0)
+  assert(!w.version().isOk)
+  assert(!w.metadata(row).isOk)
+  assert(!w.constant("x", sift.Null).isOk)
+  assert(!w.define([Field("x")]).isOk)
+  assert(!w.use("x").isOk)
+  assert(!sift.write([], running = true, canonical = true).isOk)
+  assert(!sift.SiftWriter(running = true, canonical = true).write(row).isOk)
+  assert(!w.write(sift.Obj([(sift.Text("x"), sift.Null), (sift.Text("x"), sift.Null)])).isOk)
+  assert(!w.write(sift.Obj([(sift.Text("x"), sift.Float(real.NaN))])).isOk)
+  assert(!w.write(sift.Obj([(row, sift.Null)])).isOk)
+  assert(!sift.SiftWriter(sift.Limits(recordBytes = 3), canonical = true).write(row).isOk)
+  assertEq(must(w.write(row)), "a: 1 z: 2\n")
+  assert(w.schema.isEmpty)
+
+@test("ordinary writer and ordered Value equality are unchanged")
+ordinaryOrder()
+  val rows = must(sift.parse("z: 2 a: 1"))
+  assertEq(must(sift.write(rows)), "z: 2 a: 1\n")
+  assert(must(sift.parse(must(sift.write(rows, canonical = true)))) != rows)
+  assertEq(must(sift.write(rows)), "z: 2 a: 1\n")
+
+@test("derived records and byte writer agree with explicit canonical output")
+typedCanonical()
+  val v = Event("Ana", [Login(2)], None)
+  val expected = "actions: [{id: 2 type: Login}] count: 1 note: null user: Ana\n"
+  assertEq(must(sift.encode(v, canonical = true)), expected)
+  assert(must(sift.decode[Event](expected)) == v)
+  val p = Pipe()
+  must(sift.SiftWriter(canonical = true).send(p, v))
+  assert(p.bytes.toVector == expected.utf8.toVector)
+  assertEq(must(sift.codec[Event]().encode(v, canonical = true)), "value: {" + expected.stripSuffix("\n") + "}\n")
+
+@test("canonical finite real encodings are stable at binary64 boundaries")
+canonicalFloats()
+  for bits in [
+    long.MinValue,
+    long(0),
+    long(1),
+    long(-9223372036854775807),
+    long(0x7fefffffffffffff),
+    long(0x0010000000000000)
+  ]
+    val x = real.fromBits(bits)
+    val c = sift.codec[real]()
+    val text = must(c.encode(x, canonical = true))
+    assertEq(must(c.decode(text)).toBits, if x == 0.0 then long(0) else bits)
+    assertEq(must(sift.canonicalize(text)), text)

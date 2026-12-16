@@ -1,0 +1,329 @@
+module tests
+
+import sift
+import sift.Value
+import sift.Field
+
+@test("int column checks its lexical type, nullability and round trip")
+columnint()
+  val header = "@schema x:int"
+  val rows = must(sift.parse(header + "\n-9223372036854775808"))
+  assertEq(rows(0).get("x").get.kind, "int")
+  assert(must(sift.parse(must(sift.write(rows)))) == rows)
+  assert(!sift.parse(header + "\nother").isOk)
+  assert(!sift.parse(header + "\nnull").isOk)
+  assert(must(sift.parse(header + "?\nnull"))(0).get("x") == Some(sift.Null))
+
+@test("string column checks its lexical type, nullability and round trip")
+columnstring()
+  val header = "@schema x:string"
+  val rows = must(sift.parse(header + "\n\"true\""))
+  assertEq(rows(0).get("x").get.kind, "string")
+  assert(must(sift.parse(must(sift.write(rows)))) == rows)
+  assert(!sift.parse(header + "\n1").isOk)
+  assert(!sift.parse(header + "\nnull").isOk)
+  assert(must(sift.parse(header + "?\nnull"))(0).get("x") == Some(sift.Null))
+
+@test("bool column checks its lexical type, nullability and round trip")
+columnbool()
+  val header = "@schema x:bool"
+  val rows = must(sift.parse(header + "\nfalse"))
+  assertEq(rows(0).get("x").get.kind, "bool")
+  assert(must(sift.parse(must(sift.write(rows)))) == rows)
+  assert(!sift.parse(header + "\nother").isOk)
+  assert(!sift.parse(header + "\nnull").isOk)
+  assert(must(sift.parse(header + "?\nnull"))(0).get("x") == Some(sift.Null))
+
+@test("real column checks its lexical type, nullability and round trip")
+columnreal()
+  val header = "@schema x:real"
+  val rows = must(sift.parse(header + "\n1e3"))
+  assertEq(rows(0).get("x").get.kind, "real")
+  assert(must(sift.parse(must(sift.write(rows)))) == rows)
+  assert(!sift.parse(header + "\nother").isOk)
+  assert(!sift.parse(header + "\nnull").isOk)
+  assert(must(sift.parse(header + "?\nnull"))(0).get("x") == Some(sift.Null))
+
+@test("date column checks its lexical type, nullability and round trip")
+columndate()
+  val header = "@schema x:date"
+  val rows = must(sift.parse(header + "\n2024-02-29"))
+  assertEq(rows(0).get("x").get.kind, "date")
+  assert(must(sift.parse(must(sift.write(rows)))) == rows)
+  assert(!sift.parse(header + "\nother").isOk)
+  assert(!sift.parse(header + "\nnull").isOk)
+  assert(must(sift.parse(header + "?\nnull"))(0).get("x") == Some(sift.Null))
+
+@test("timestamp column checks its lexical type, nullability and round trip")
+columntimestamp()
+  val header = "@schema x:timestamp"
+  val rows = must(sift.parse(header + "\n2024-02-29T07:45:20+02:30"))
+  assertEq(rows(0).get("x").get.kind, "timestamp")
+  assert(must(sift.parse(must(sift.write(rows)))) == rows)
+  assert(!sift.parse(header + "\nother").isOk)
+  assert(!sift.parse(header + "\nnull").isOk)
+  assert(must(sift.parse(header + "?\nnull"))(0).get("x") == Some(sift.Null))
+
+@test("binary column checks its lexical type, nullability and round trip")
+columnbinary()
+  val header = "@schema x:binary"
+  val rows = must(sift.parse(header + "\nb64\"AA==\""))
+  assertEq(rows(0).get("x").get.kind, "binary")
+  assert(must(sift.parse(must(sift.write(rows)))) == rows)
+  assert(!sift.parse(header + "\nother").isOk)
+  assert(!sift.parse(header + "\nnull").isOk)
+  assert(must(sift.parse(header + "?\nnull"))(0).get("x") == Some(sift.Null))
+
+@test("duration column checks its lexical type, nullability and round trip")
+columnduration()
+  val header = "@schema x:duration"
+  val rows = must(sift.parse(header + "\n-1h"))
+  assertEq(rows(0).get("x").get.kind, "duration")
+  assert(must(sift.parse(must(sift.write(rows)))) == rows)
+  assert(!sift.parse(header + "\nother").isOk)
+  assert(!sift.parse(header + "\nnull").isOk)
+  assert(must(sift.parse(header + "?\nnull"))(0).get("x") == Some(sift.Null))
+
+@test("decimal column checks its lexical type, nullability and round trip")
+columndecimal()
+  val header = "@schema x:decimal"
+  val rows = must(sift.parse(header + "\n-12345678901234567890.01234567890d"))
+  assertEq(rows(0).get("x").get.kind, "decimal")
+  assert(must(sift.parse(must(sift.write(rows)))) == rows)
+  assert(!sift.parse(header + "\nother").isOk)
+  assert(!sift.parse(header + "\nnull").isOk)
+  assert(must(sift.parse(header + "?\nnull"))(0).get("x") == Some(sift.Null))
+
+@test("array column checks its lexical type, nullability and round trip")
+columnarray()
+  val header = "@schema x:array"
+  val rows = must(sift.parse(header + "\n[1 true]"))
+  assertEq(rows(0).get("x").get.kind, "array")
+  assert(must(sift.parse(must(sift.write(rows)))) == rows)
+  assert(!sift.parse(header + "\nother").isOk)
+  assert(!sift.parse(header + "\nnull").isOk)
+  assert(must(sift.parse(header + "?\nnull"))(0).get("x") == Some(sift.Null))
+
+@test("map column checks its lexical type, nullability and round trip")
+columnmap()
+  val header = "@schema x:map"
+  val rows = must(sift.parse(header + "\n{one: 1}"))
+  assertEq(rows(0).get("x").get.kind, "map")
+  assert(must(sift.parse(must(sift.write(rows)))) == rows)
+  assert(!sift.parse(header + "\nother").isOk)
+  assert(!sift.parse(header + "\nnull").isOk)
+  assert(must(sift.parse(header + "?\nnull"))(0).get("x") == Some(sift.Null))
+
+@test("tag column checks its lexical type, nullability and round trip")
+columntag()
+  val header = "@schema x:tag"
+  val rows = must(sift.parse(header + "\n!money 1d"))
+  assertEq(rows(0).get("x").get.kind, "tag")
+  assert(must(sift.parse(must(sift.write(rows)))) == rows)
+  assert(!sift.parse(header + "\nother").isOk)
+  assert(!sift.parse(header + "\nnull").isOk)
+  assert(must(sift.parse(header + "?\nnull"))(0).get("x") == Some(sift.Null))
+
+@test("reject malformed directive input")
+invaliddirective()
+  for bad in [
+    "@version 2",
+    "@version 1 extra",
+    "@wat",
+    "@use",
+    "@const x 2 3",
+    "@const a 1\n@const a 2",
+    "@const a $a",
+    "@const bad[1]",
+    "@meta\"x\": 1",
+    "@const x\"abc\""
+  ]
+    if sift.parse(bad).isOk then fail("accepted " + bad)
+
+@test("reject malformed schema input")
+invalidschema()
+  for bad in [
+    "@schema @empty",
+    "@schema x:int x:bool",
+    "@schema x:unknown",
+    "@schema x:int=null",
+    "@schema @base a:int\n@schema ...base a",
+    "@schema ...missing",
+    "@schema @x a\n@schema @x b",
+    "@schema a:int b:int\n1",
+    "@schema a:string? b:int\n_ 2",
+    "@schema a:string=\"x\"b:int",
+    "@schema x:int\n1 2"
+  ]
+    if sift.parse(bad).isOk then fail("accepted " + bad)
+
+@test("reject malformed syntax input")
+invalidsyntax()
+  for bad in [
+    "a:: 1",
+    "x: a:b",
+    "x: 1:2",
+    "x: [1\"2\"]",
+    "x: [1,2]",
+    "x: {a:1 b:2",
+    "x: [1 #comment",
+    "x: {[]: a}",
+    "x: {!tag v: a}",
+    "x: !bad",
+    "x: !1 a",
+    "x: $",
+    "x: \"unclosed",
+    "x: \"a\"b",
+    "x: \"a\\",
+    "{} x: y",
+    "x: {a:1 \"a\":2}"
+  ]
+    if sift.parse(bad).isOk then fail("accepted " + bad)
+
+@test("reject malformed numeric input")
+invalidnumeric()
+  for bad in [
+    "x: -9223372036854775809",
+    "x: 0x8000000000000000",
+    "x: 0x",
+    "x: 1e+",
+    "x: -1e400",
+    "x: 1e9999",
+    "x: 2023-02-29",
+    "x: 2024-01-01T24:15:00Z",
+    "x: 2024-01-01T00:00:00",
+    "x: 2024-01-01T00:00:00+25:00",
+    "x: -9223372036854776ms",
+    "x: b64\"AAAA=\"",
+    "x: b64\"AA=A\""
+  ]
+    if sift.parse(bad).isOk then fail("accepted " + bad)
+
+@test("signed integer spellings and hex boundaries")
+integerEdges()
+  for (s, expected) in [("+1", 1), ("-0", 0), ("0008", 8), ("0xFf", 255)]
+    assert(must(sift.parse("v: " + s))(0).get("v") == Some(sift.Integer(long(expected))))
+  assert(must(sift.parse("v: 0x7FFFFFFFFFFFFFFF"))(0).get("v") == Some(sift.Integer(long.MaxValue)))
+
+@test("all duration units and signed boundaries")
+units()
+  for (token, us) in [
+    ("1us", "1"),
+    ("2ms", "2000"),
+    ("-3s", "-3000000"),
+    ("4m", "240000000"),
+    ("1h", "3600000000"),
+    ("9223372036854775807us", "9223372036854775807"),
+    ("-9223372036854775808us", "-9223372036854775808")
+  ]
+    assertEq(must(sift.write(must(sift.parse("t: " + token)))), "t: " + us + "us\n")
+
+@test("finite real extremes preserve values")
+extremeReals()
+  for token in [
+    "1.7976931348623157e308",
+    "2.2250738585072014e-308",
+    "5e-324",
+    "-0.0",
+    "1.0000000000000002",
+    "9007199254740992.0"
+  ]
+    val rows = must(sift.parse("v: " + token))
+    val encoded = must(sift.write(rows))
+    if must(sift.parse(encoded)) != rows then fail(token + " became " + encoded)
+
+@test("map keys compare by type and value")
+typedKeys()
+  val rows = must(
+    sift.parse(
+      "v: {null: nil true: yes 1: int 1.0: real 1d: decimal \"1\": text b64\"\": empty 2024-01-01T00:00:00+02:30: time}"
+    )
+  )
+  assert(must(sift.parse(must(sift.write(rows)))) == rows)
+  for bad in ["1: a 0x01: b", "1s: a 1000ms: b", "true: a true: b", "1.0d: a 1d: b", "a: 1 \"a\": 2"]
+    if sift.parse(bad).isOk then fail("duplicate " + bad)
+
+@test("comments, blank lines and multiple multiline strings preserve CRLF")
+multilines()
+  val rows = must(sift.parse("\r\n# header\r\nx: \"\"\"a\r\n\r\n# b\"\"\" y: \"\"\"\nλ\n\"\"\" # tail\r\n"))
+  assertEq(rows.length, 1)
+  assert(rows(0).get("x") == Some(sift.Text("a\r\n\r\n# b")))
+  assert(rows(0).get("y") == Some(sift.Text("\nλ\n")))
+
+@test("typed defaults with whitespace nested arrays and tags")
+defaultValues()
+  val rows = must(
+    sift.parse("@schema a:string=\"two words\" b:array=[1 2] c:tag=!amount 3d\n_ _ _\n\"_\" [] !amount 0d")
+  )
+  assert(rows(0) == must(sift.parse("a: \"two words\" b: [1 2] c: !amount 3d"))(0))
+  assert(rows(1).get("a") == Some(sift.Text("_")))
+
+@test("failed declarations leave the active layout intact")
+atomicDeclarations()
+  val r = sift.SiftReader()
+  must(r.push("@schema x:int"))
+  assert(!r.push("@schema y:string y:bool").isOk)
+  assert(!r.push("@use missing").isOk)
+  assert(!r.push("@const answer 1 2").isOk)
+  must(r.push("@const answer 42"))
+  assert(must(r.push("$answer")).get.get("x") == Some(sift.Integer(42)))
+
+@test("schema writer handles a colon in an untyped default")
+ambiguousDefault()
+  val w = sift.SiftWriter()
+  val header = must(w.define([Field("first"), Field("second", fallback = Some(sift.Text("a:b")))]))
+  val row = must(w.write(sift.Obj([(sift.Text("first"), sift.Bool(true))])))
+  assert(must(sift.parse(header + row))(0).get("second") == Some(sift.Text("a:b")))
+
+@test("empty containers cannot bypass the depth bound")
+depthEdges()
+  for s in ["x: [[]]", "x: [{}]", "x: {b: {}}", "x: !tag []"]
+    if sift.parse(s, sift.Limits(depth = 1)).isOk then fail("accepted " + s)
+  assert(sift.parse("x: [] y: {} z: [1]", sift.Limits(depth = 1)).isOk)
+
+@test("one physical line per push")
+pushFraming()
+  assert(!sift.SiftReader().push("# hidden\nx: 1").isOk)
+  assert(!sift.SiftReader().push("x: \"\"\"a\nb\"\"\"").isOk)
+
+@test("limits are inclusive and count UTF-8 bytes")
+limitEdges()
+  val text = "x: 雪"
+  assert(sift.parse(text, sift.Limits(recordBytes = 6, fields = 1, expandedValues = 2)).isOk)
+  assert(!sift.parse(text, sift.Limits(recordBytes = 5)).isOk)
+  assert(!sift.parse(text, sift.Limits(fields = 0)).isOk)
+  assert(!sift.parse(text, sift.Limits(expandedValues = 1)).isOk)
+  val multi = "x: \"\"\"a\n\nb\"\"\""
+  assert(sift.parse(multi, sift.Limits(recordBytes = multi.byteLength)).isOk)
+  assert(!sift.parse(multi, sift.Limits(recordBytes = multi.byteLength - 1)).isOk)
+
+@test("equivalent timestamp keys collide across time zones")
+sameInstant()
+  assert(!sift.parse("m: {2024-02-29T00:00:00Z: a 2024-02-29T01:00:00+01:00: b}").isOk)
+  val rows = must(sift.parse("m: {2024-02-29T00:00Z: a 2024-02-29T01:00:00.001-03:30: b}"))
+  assert(must(sift.parse(must(sift.write(rows)))) == rows)
+
+@test("empty containers reached through constants respect maximum depth")
+emptyRef()
+  for token in ["[]", "{}"]
+    val code = "@const empty " + token + "\nx: [$empty]"
+    assert(!sift.parse(code, sift.Limits(depth = 1)).isOk)
+    assert(sift.parse(code, sift.Limits(depth = 2)).isOk)
+
+@test("directives separate namespaces and enforce per-kind limits")
+namespaces()
+  val r = sift.SiftReader(sift.Limits(definitions = 1))
+  must(r.push("@const x 1"))
+  must(r.push("@schema @x n:int"))
+  assert(!r.push("@schema @y n:int").isOk)
+  assert(!r.push("@const y 2").isOk)
+  must(r.push("@use x"))
+  assert(must(r.push("$x")).get.get("n") == Some(sift.Integer(1)))
+
+@test("writer schema rejection leaves the previous schema usable")
+writerRecovery()
+  val w = sift.SiftWriter()
+  must(w.define([Field("x", "int")]))
+  assert(!w.define([Field("a", "bool", fallback = Some(sift.Text("true")))]).isOk)
+  assert(!w.write(sift.Obj([(sift.Text("x"), sift.Text("7"))])).isOk)
+  assertEq(must(w.write(sift.Obj([(sift.Text("x"), sift.Integer(7))]))), "7\n")

@@ -1,0 +1,37 @@
+module sift
+
+impl[A: SiftEncoder, B: SiftEncoder] SiftEncoder for Either[A, B]
+  toSift() -> Value = self match
+    Left(x) -> Tagged("left", x.toSift())
+    Right(x) -> Tagged("right", x.toSift())
+
+impl[A: SiftDecoder, B: SiftDecoder] SiftDecoder for Either[A, B]
+  static fromSift(v: Value) -> Result[Either[A, B], string] = v match
+    Tagged("left", x) -> Ok(Left(A.fromSift(x)?))
+    Tagged("right", x) -> Ok(Right(B.fromSift(x)?))
+    _ -> Err("expected !left or !right")
+
+impl[A: SiftEncoder, B: SiftEncoder] SiftEncoder for Result[A, B]
+  toSift() -> Value = self match
+    Ok(x) -> Tagged("ok", x.toSift())
+    Err(x) -> Tagged("err", x.toSift())
+
+impl[A: SiftDecoder, B: SiftDecoder] SiftDecoder for Result[A, B]
+  static fromSift(v: Value) -> Result[Result[A, B], string] = v match
+    Tagged("ok", x) -> Ok(Ok(A.fromSift(x)?))
+    Tagged("err", x) -> Ok(Err(B.fromSift(x)?))
+    _ -> Err("expected !ok or !err")
+
+pair[A: SiftEncoder, B: SiftEncoder](p: (A, B)) -> Value =
+  SeqValue([p.0.toSift(), p.1.toSift()])
+
+asPair[A: SiftDecoder, B: SiftDecoder](v: Value) -> Result[(A, B), string]
+  if v is SeqValue(xs)
+    if xs.length == 2 then return Ok((A.fromSift(xs(0))?, B.fromSift(xs(1))?))
+  Err("expected pair")
+
+impl SiftEncoder for unit
+  toSift() -> Value = Null
+
+impl SiftDecoder for unit
+  static fromSift(v: Value) -> Result[unit, string] = if v == Null then Ok(()) else Err("expected null")

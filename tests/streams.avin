@@ -1,0 +1,109 @@
+module tests
+
+import sift
+import sift.Value
+import avin.io
+import avin.io.IoError
+
+class SplitInput(val bytes: Array[byte], val cut: int): io.Reader
+  private var offset = 0
+  override read(max: int) -> Result[Array[byte], IoError]
+    val end = if offset < cut then cut else bytes.length
+    val start = offset
+    offset = if end - start > max then start + max else end
+    Ok(bytes.slice(start, offset))
+
+class Broken(): io.Reader, io.ByteWriter
+  override read(max: int) -> Result[Array[byte], IoError] = Err(IoError(io.Other("read failed")))
+  override write(data: Array[byte]) -> Result[unit, IoError] = Err(IoError(io.Other("write failed")))
+
+@test("every byte split of a mixed UTF-8 stream")
+allCuts()
+  val text = "@const x 5\r\n@schema name:string id:int\n\"Zoë 🌊\" $x\n@schema\n# log\nv: \"\"\"a\n雪\"\"\" a: [1 {x: \"\\t\"}]\nlast: true"
+  val expected = must(sift.parse(text))
+  val bytes = text.utf8
+  var cut = 0
+  while cut <= bytes.length
+    val r = sift.SiftInput(SplitInput(bytes, cut))
+    for row in expected
+      assert(must(r.next()) == Some(row))
+    assert(must(r.next()) == None)
+    assert(must(r.next()) == None)
+    cut += 1
+
+@test("pull reader delivers earlier records before reporting trailing invalid input")
+trailingError()
+  for suffix in ["a: [", "a: \"\"\"unfinished", "@use absent", "v: $missing", "a: 1 a: 2"]
+    val r = sift.SiftInput(SplitInput(("x: 1\n" + suffix).utf8, 0))
+    assert(must(r.next()).get.get("x") == Some(sift.Integer(1)))
+    assert(!r.next().isOk)
+
+@test("invalid UTF-8 never produces a replacement character")
+invalidBytes()
+  val samples: Vector[Vector[byte]] = [[0xc0, 0x80], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xe2, 0x82], [0x80]]
+  for bad in samples
+    val r = sift.SiftInput(SplitInput(bad.toArray(), 1))
+    assert(!r.next().isOk)
+
+@test("source and sink errors propagate")
+brokenIo()
+  assert(sift.SiftInput(Broken()).next() == Err("read failed"))
+  assert(sift.SiftWriter().send(Broken(), must(sift.parse("a: 1"))(0)) == Err("write failed"))
+
+@test("line at buffer boundary and large final line")
+largeLines()
+  for n in [16383, 16384, 16385, 32768]
+    val text = "x: " + Vector.fill(n - 3, "a").mkString("")
+    val r = sift.SiftInput(SplitInput((text + "\n" + text).utf8, 0), sift.Limits(recordBytes = n))
+    val first = must(r.next())
+    assert(first == must(r.next()))
+    assert(first != None)
+    assert(must(r.next()) == None)
+    assert(!sift.SiftInput(SplitInput(text.utf8, 0), sift.Limits(recordBytes = n - 1)).next().isOk)
+
+@test("writer directives replay on a new reader")
+directives()
+  val w = sift.SiftWriter()
+  val r = sift.SiftReader()
+  val meta = must(sift.parse("source: \"a b\""))(0)
+  for line in [
+    must(w.version()),
+    must(w.metadata(meta)),
+    must(w.constant("answer", sift.Integer(42))),
+    must(w.define([sift.Field("x", "int")], "a")),
+    must(w.use("a"))
+  ]
+    assert(line.endsWith("\n"))
+    assert(must(r.push(line.stripSuffix("\n"))) == None)
+  assert(r.metadata == meta)
+  assert(must(r.push("$answer")).get.get("x") == Some(sift.Integer(42)))
+  must(r.push(must(w.define(Vector.empty[sift.Field]())).stripSuffix("\n")))
+  assert(must(r.push("other: ok")).get.get("other") == Some(sift.Text("ok")))
+
+@test("writer rejects invalid declarations and non-records")
+invalidWriter()
+  val w = sift.SiftWriter()
+  assert(!w.write(sift.Null).isOk)
+  assert(!w.metadata(sift.Text("x")).isOk)
+  assert(!w.use("undefined").isOk)
+  assert(!w.define([sift.Field("a", "bogus")]).isOk)
+  assert(!w.define([sift.Field("a"), sift.Field("a")]).isOk)
+  for name in ["", "1", "a b", "a\n@schema", "a:", "@foo", "...base"]
+    assert(!w.constant(name, sift.Null).isOk)
+    assert(!w.define([sift.Field(name)]).isOk)
+    assert(!w.use(name).isOk)
+    assert(!w.write(sift.Obj([(sift.Text("x"), sift.Tagged(name, sift.Null))])).isOk)
+
+@test("writer rejects structural map keys and non-finite values")
+invalidValues()
+  val w = sift.SiftWriter()
+  for v in [sift.Float(real.PositiveInfinity), sift.Float(real.NegativeInfinity), sift.Float(real.NaN)]
+    assert(!w.write(sift.Obj([(sift.Text("x"), v)])).isOk)
+  for k in [sift.SeqValue([sift.Null]), sift.Tagged("key", sift.Null), sift.Obj([(sift.Null, sift.Null)])]
+    assert(!w.write(sift.Obj([(k, sift.Null)])).isOk)
+
+@test("truncation of a quoted value reports a physical line and byte")
+location()
+  sift.parse("# header\nx: \"abc") match
+    Err(e) -> assert(e.startsWith("line 2, record byte 8:"))
+    Ok(_) -> fail("accepted unterminated string")

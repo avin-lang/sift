@@ -1,0 +1,134 @@
+module sift
+
+private itemsOf[A: SiftEncoder](items: Iterable[A]) -> Value =
+  SeqValue(items.iterator().map(a -> a.toSift()).toVector)
+
+private decodeItems[A: SiftDecoder, C](v: Value, out: Builder[A, C]) -> Result[C, string]
+  if v is SeqValue(items)
+    var i = 0
+    for item in items
+      out.addOne(A.fromSift(item).mapErr(e -> s"[$i] $e")?)
+      i += 1
+    return Ok(out.result())
+  Err("expected array")
+
+private entriesOf[K: SiftEncoder, A: SiftEncoder](items: Iterator[(K, A)]) -> Value
+  val pairs = Buffer[(Value, Value)]()
+  for (k, x) in items
+    pairs.addOne((k.toSift(), x.toSift()))
+  if pairs.exists(p -> !scalarKey(p.0))
+    return Tagged("entries", SeqValue(pairs.toVector.map(p -> SeqValue([p.0, p.1]))))
+  Obj(pairs.toVector)
+
+private entriesInto[
+    K: SiftDecoder,
+    A: SiftDecoder,
+    M: Map[K, A]
+](v: Value, out: Builder[(K, A), M]) -> Result[M, string]
+  val entries = v match
+    Obj(pairs) -> pairs
+    Tagged("entries", SeqValue(items)) ->
+      val pairs = Buffer[(Value, Value)]()
+      for item in items
+        pairs.addOne(asPair[Value, Value](item)?)
+      pairs.toVector
+    _ -> return Err("expected map")
+  var i = 0
+  for (k, x) in entries
+    val key = K.fromSift(k).mapErr(e -> s"key[$i] $e")?
+    val item = A.fromSift(x).mapErr(e -> s"value[$i] $e")?
+    out.addOne((key, item))
+    i += 1
+  val result = out.result()
+  if result.size != entries.length then return Err("duplicate decoded map key")
+  Ok(result)
+
+impl[A: SiftEncoder] SiftEncoder for Queue[A]
+  toSift() -> Value = itemsOf(self)
+
+impl[A: SiftDecoder] SiftDecoder for Queue[A]
+  static fromSift(v: Value) -> Result[Queue[A], string] = decodeItems(v, Queue.newBuilder[A]())
+
+impl[A: SiftEncoder] SiftEncoder for Deque[A]
+  toSift() -> Value = itemsOf(self)
+
+impl[A: SiftDecoder] SiftDecoder for Deque[A]
+  static fromSift(v: Value) -> Result[Deque[A], string] = decodeItems(v, Deque.newBuilder[A]())
+
+impl[A: SiftEncoder] SiftEncoder for ArraySeq[A]
+  toSift() -> Value = itemsOf(self)
+
+impl[A: SiftDecoder] SiftDecoder for ArraySeq[A]
+  static fromSift(v: Value) -> Result[ArraySeq[A], string] = decodeItems(v, ArraySeq.newBuilder[A]())
+
+impl[A: SiftEncoder] SiftEncoder for Buffer[A]
+  toSift() -> Value = itemsOf(self)
+
+impl[A: SiftDecoder] SiftDecoder for Buffer[A]
+  static fromSift(v: Value) -> Result[Buffer[A], string] = decodeItems(v, Buffer.newBuilder[A]())
+
+impl[A: SiftEncoder] SiftEncoder for Set[A]
+  toSift() -> Value = itemsOf(self)
+
+impl[A: SiftDecoder] SiftDecoder for Set[A]
+  static fromSift(v: Value) -> Result[Set[A], string] = decodeItems(v, Set.newBuilder[A]())
+
+impl[A: SiftEncoder] SiftEncoder for HashSet[A]
+  toSift() -> Value = itemsOf(self)
+
+impl[A: SiftDecoder] SiftDecoder for HashSet[A]
+  static fromSift(v: Value) -> Result[HashSet[A], string] = decodeItems(v, HashSet.newBuilder[A]())
+
+impl[A: SiftEncoder] SiftEncoder for TreeSet[A]
+  toSift() -> Value = itemsOf(self)
+
+impl[A: SiftDecoder & Ord] SiftDecoder for TreeSet[A]
+  static fromSift(v: Value) -> Result[TreeSet[A], string] = decodeItems(v, TreeSet.newBuilder[A]())
+
+impl[A: SiftEncoder] SiftEncoder for OrderedSet[A]
+  toSift() -> Value = itemsOf(self)
+
+impl[A: SiftDecoder] SiftDecoder for OrderedSet[A]
+  static fromSift(v: Value) -> Result[OrderedSet[A], string] = decodeItems(v, OrderedSet.newBuilder[A]())
+
+impl[A: SiftEncoder] SiftEncoder for SeqSet[A]
+  toSift() -> Value = itemsOf(self)
+
+impl[A: SiftDecoder] SiftDecoder for SeqSet[A]
+  static fromSift(v: Value) -> Result[SeqSet[A], string] = decodeItems(v, SeqSet.newBuilder[A]())
+
+impl[K: SiftEncoder, A: SiftEncoder] SiftEncoder for Map[K, A]
+  toSift() -> Value = entriesOf(self.iterator())
+
+impl[K: SiftDecoder, A: SiftDecoder] SiftDecoder for Map[K, A]
+  static fromSift(v: Value) -> Result[Map[K, A], string] = entriesInto(v, Map.newBuilder[K, A]())
+
+impl[K: SiftEncoder, A: SiftEncoder] SiftEncoder for HashMap[K, A]
+  toSift() -> Value = entriesOf(self.iterator())
+
+impl[K: SiftDecoder, A: SiftDecoder] SiftDecoder for HashMap[K, A]
+  static fromSift(v: Value) -> Result[HashMap[K, A], string] = entriesInto(v, HashMap.newBuilder[K, A]())
+
+impl[K: SiftEncoder, A: SiftEncoder] SiftEncoder for TreeMap[K, A]
+  toSift() -> Value = entriesOf(self.iterator())
+
+impl[K: SiftDecoder & Ord, A: SiftDecoder] SiftDecoder for TreeMap[K, A]
+  static fromSift(v: Value) -> Result[TreeMap[K, A], string] = entriesInto(v, TreeMap.newBuilder[K, A]())
+
+impl[K: SiftEncoder, A: SiftEncoder] SiftEncoder for OrderedMap[K, A]
+  toSift() -> Value = entriesOf(self.iterator())
+
+impl[K: SiftDecoder, A: SiftDecoder] SiftDecoder for OrderedMap[K, A]
+  static fromSift(v: Value) -> Result[OrderedMap[K, A], string] = entriesInto(v, OrderedMap.newBuilder[K, A]())
+
+impl[K: SiftEncoder, A: SiftEncoder] SiftEncoder for SeqMap[K, A]
+  toSift() -> Value = entriesOf(self.iterator())
+
+impl[K: SiftDecoder, A: SiftDecoder] SiftDecoder for SeqMap[K, A]
+  static fromSift(v: Value) -> Result[SeqMap[K, A], string] = entriesInto(v, SeqMap.newBuilder[K, A]())
+
+impl[A: SiftEncoder] SiftEncoder for Seq[A]
+  toSift() -> Value = itemsOf(self)
+
+impl[A: SiftDecoder] SiftDecoder for Seq[A]
+  static fromSift(v: Value) -> Result[Seq[A], string] = Ok(Vector[A].fromSift(v)?)

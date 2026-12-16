@@ -1,0 +1,214 @@
+module tests
+
+import sift
+import sift.{SiftEncoder, SiftDecoder, Value}
+import avin.time.{Date, Instant, Duration, Time, DateTime, Zoned, Period}
+import avin.uuid.Uuid
+
+// Begin from wire text so encoder and decoder mistakes cannot hide behind each other.
+private edges[A: SiftEncoder & SiftDecoder](valid: Vector[string], invalid: Vector[string])
+  val c = sift.codec[A]()
+  for token in valid
+    val value = must(c.decode("value: " + token))
+    val again = must(c.decode(must(c.encode(value))))
+    assert(again.toSift() == value.toSift())
+  for token in invalid
+    if c.decode("value: " + token).isOk then fail("accepted " + token)
+
+@test("bool wire boundaries and incompatible values")
+edgesbool()
+  edges[bool](["true", "false"], ["0", "1", "\"false\"", "null"])
+
+@test("byte wire boundaries and incompatible values")
+edgesbyte()
+  edges[byte](["0", "255", "0xFF"], ["-1", "256", "1.0", "true"])
+
+@test("char wire boundaries and incompatible values")
+edgeschar()
+  edges[char](["\"雪\"", "\"😀\"", "\"\\n\""], ["\"\"", "\"aa\"", "\"é\"", "123"])
+
+@test("string wire boundaries and incompatible values")
+edgesstring()
+  edges[string](["\"\"", "\"null\"", "\"😀\"", "\"\\t\\n\\r\""], ["null", "false", "1", "[]"])
+
+@test("real wire boundaries and incompatible values")
+edgesreal()
+  edges[real](["-0.0", "5e-324", "1.7976931348623157e308"], ["1", "1d", "\"1.0\"", "1e309"])
+
+@test("BigDecimal wire boundaries and incompatible values")
+edgesBigDecimal()
+  edges[BigDecimal](
+    ["0d", "-0.0000000000000000001d", "99999999999999999999.0000000000000000001d"],
+    ["0", "0.0", "\"1d\"", "null"]
+  )
+
+@test("Date wire boundaries and incompatible values")
+edgesDate()
+  edges[Date](["0000-02-29", "2000-02-29", "-0001-12-31"], ["1900-02-29", "2023-13-01", "2023-01-00", "\"2023-01-01\""])
+
+@test("Instant wire boundaries and incompatible values")
+edgesInstant()
+  edges[Instant](
+    ["1970-01-01T00:00:00Z", "1999-12-31T23:59:59.999999-04:00"],
+    ["2024-01-01", "2024-01-01T12:00:60Z", "2024-01-01T12:00:00.1234567Z"]
+  )
+
+@test("Duration wire boundaries and incompatible values")
+edgesDuration()
+  edges[Duration](
+    ["0us", "-9223372036854775808us", "9223372036854775807us"],
+    ["0", "0.5s", "9223372036854775808us", "-9223372036854775809us"]
+  )
+
+@test("Time wire boundaries and incompatible values")
+edgesTime()
+  edges[Time](["!time \"00:00\"", "!time \"23:59:59.999999\""], ["!time \"24:00\"", "!time \"23:59:60\"", "\"00:00\""])
+
+@test("DateTime wire boundaries and incompatible values")
+edgesDateTime()
+  edges[DateTime](
+    ["!datetime \"2024-02-29T23:59:59.999999\""],
+    ["!datetime \"2023-02-29T00:00\"", "!datetime \"2000-01-01T00:00Z\""]
+  )
+
+@test("Period wire boundaries and incompatible values")
+edgesPeriod()
+  edges[Period](["!period P0D", "!period P-1Y2M-4D"], ["!period P", "!period P2147483648D", "!period P1D1M"])
+
+@test("Zoned wire boundaries and incompatible values")
+edgesZoned()
+  edges[Zoned](
+    ["!zoned \"2000-01-01T01:02:03+05:30\""],
+    ["!zoned \"2024-01-01T00:00\"", "!zoned \"2024-01-01T00:00+66:00\""]
+  )
+
+@test("Uuid wire boundaries and incompatible values")
+edgesUuid()
+  edges[Uuid](
+    ["!uuid \"00000000-0000-0000-0000-000000000000\"", "!uuid \"ffffffff-ffff-ffff-ffff-ffffffffffff\""],
+    ["!uuid \"ffffffff-ffff-ffff-ffff-fffffffffffz\"", "!uuid \"\""]
+  )
+
+@test("unit wire boundaries and incompatible values")
+edgesunit()
+  edges[unit](["null"], ["false", "{}", "\"null\""])
+
+@test("Array[byte] wire boundaries and incompatible values")
+edgesArraybyte()
+  edges[Array[byte]](["b64\"\"", "b64\"/w==\""], ["[255]", "\"\"", "null"])
+
+@test("Option[int] wire boundaries and incompatible values")
+edgesOptionint()
+  edges[Option[int]](["null", "0", "-1"], ["false", "!some false", "!some null"])
+
+@test("List[int] wire boundaries and incompatible values")
+edgesListint()
+  edges[List[int]](["[]", "[0 1 1]"], ["null", "{}", "[0 false]"])
+
+@test("Vector[string] wire boundaries and incompatible values")
+edgesVectorstring()
+  edges[Vector[string]](["[]", "[a b]"], ["false", "[null]", "[a 1]"])
+
+@test("Result[int, string] wire boundaries and incompatible values")
+edgesResultintstring()
+  edges[Result[int, string]](["!ok 0", "!err \"\""], ["0", "!ok false", "!err 7", "!left 0"])
+
+@test("Either[string, int] wire boundaries and incompatible values")
+edgesEitherstringint()
+  edges[Either[string, int]](["!left hi", "!right 1"], ["!right true", "!left 7", "!ok 0"])
+
+@test("BigInt wire boundaries and incompatible values")
+edgesBigInt()
+  edges[BigInt](["!bigint \"-9223372036854775809\"", "9223372036854775807"], ["!bigint \"1e9\"", "!bigint false", "0d"])
+
+@test("i1 refuses both overflows and non-integer values")
+rangei1()
+  edges[i1](["-1", "0"], ["-2", "1", "true", "0.0", "null"])
+
+@test("i8 refuses both overflows and non-integer values")
+rangei8()
+  edges[i8](["-128", "127"], ["-129", "128", "true", "0.0", "null"])
+
+@test("i16 refuses both overflows and non-integer values")
+rangei16()
+  edges[i16](["-32768", "32767"], ["-32769", "32768", "true", "0.0", "null"])
+
+@test("int refuses both overflows and non-integer values")
+rangeint()
+  edges[int](["-2147483648", "2147483647"], ["-2147483649", "2147483648", "true", "0.0", "null"])
+
+@test("long refuses both overflows and non-integer values")
+rangelong()
+  edges[long](
+    ["-9223372036854775808", "9223372036854775807"],
+    ["!bigint \"-9223372036854775809\"", "!bigint \"9223372036854775808\"", "true", "0.0", "null"]
+  )
+
+@test("i128 refuses both overflows and non-integer values")
+rangei128()
+  edges[i128](
+    ["!bigint \"-170141183460469231731687303715884105728\"", "!bigint \"170141183460469231731687303715884105727\""],
+    [
+      "!bigint \"-170141183460469231731687303715884105729\"",
+      "!bigint \"170141183460469231731687303715884105728\"",
+      "true",
+      "0.0",
+      "null"
+    ]
+  )
+
+@test("i256 refuses both overflows and non-integer values")
+rangei256()
+  edges[i256](
+    [
+      "!bigint \"-57896044618658097711785492504343953926634992332820282019728792003956564819968\"",
+      "!bigint \"57896044618658097711785492504343953926634992332820282019728792003956564819967\""
+    ],
+    [
+      "!bigint \"-57896044618658097711785492504343953926634992332820282019728792003956564819969\"",
+      "!bigint \"57896044618658097711785492504343953926634992332820282019728792003956564819968\"",
+      "true",
+      "0.0",
+      "null"
+    ]
+  )
+
+@test("Set duplicate inputs collapse with destination ordering")
+duplicatesSet()
+  val c = sift.codec[Set[int]]()
+  val items = must(c.decode("value: [3 1 3 2 1]"))
+  assertEq(items.size, 3)
+  assert(items.contains(1) && items.contains(2) && items.contains(3))
+  assertEq(must(c.decode(must(c.encode(items)))).size, 3)
+
+@test("HashSet duplicate inputs collapse with destination ordering")
+duplicatesHashSet()
+  val c = sift.codec[HashSet[int]]()
+  val items = must(c.decode("value: [3 1 3 2 1]"))
+  assertEq(items.size, 3)
+  assert(items.contains(1) && items.contains(2) && items.contains(3))
+  assertEq(must(c.decode(must(c.encode(items)))).size, 3)
+
+@test("OrderedSet duplicate inputs collapse with destination ordering")
+duplicatesOrderedSet()
+  val c = sift.codec[OrderedSet[int]]()
+  val items = must(c.decode("value: [3 1 3 2 1]"))
+  assertEq(items.size, 3)
+  assert(items.contains(1) && items.contains(2) && items.contains(3))
+  assert(items.toVector == [3, 1, 2])
+
+@test("TreeSet duplicate inputs collapse with destination ordering")
+duplicatesTreeSet()
+  val c = sift.codec[TreeSet[int]]()
+  val items = must(c.decode("value: [3 1 3 2 1]"))
+  assertEq(items.size, 3)
+  assert(items.contains(1) && items.contains(2) && items.contains(3))
+  assert(items.toVector == [1, 2, 3])
+
+@test("SeqSet duplicate inputs collapse with destination ordering")
+duplicatesSeqSet()
+  val c = sift.codec[SeqSet[int]]()
+  val items = must(c.decode("value: [3 1 3 2 1]"))
+  assertEq(items.size, 3)
+  assert(items.contains(1) && items.contains(2) && items.contains(3))
+  assert(items.toVector == [3, 1, 2])

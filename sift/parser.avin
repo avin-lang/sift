@@ -1,0 +1,158 @@
+module sift
+
+import avin.encoding
+
+data Limits(
+    recordBytes: int = 1048576,
+    depth: int = 64,
+    fields: int = 1024,
+    definitions: int = 256,
+    binaryBytes: int = 786432,
+    expandedValues: int = 100000
+)
+
+private class Cursor(val src: string, val limits: Limits, val constants: Map[string, Value])
+  var pos = 0
+  private var remaining = limits.expandedValues
+
+  // References share a tree in memory, but a consumer can visit every occurrence.
+  charge(v: Value, depth: int) -> Result[unit, string]
+    if depth > limits.depth then return Err("nesting limit exceeded")
+    if remaining <= 0 then return Err("expanded value limit exceeded")
+    remaining -= 1
+    v match
+      Obj(entries) ->
+        if depth >= limits.depth then return Err("nesting limit exceeded")
+        for (k, x) in entries
+          charge(k, depth + 1)?
+          charge(x, depth + 1)?
+      SeqValue(items) ->
+        if depth >= limits.depth then return Err("nesting limit exceeded")
+        for x in items
+          charge(x, depth + 1)?
+      Tagged(_, x) -> charge(x, depth + 1)?
+      _ -> ()
+    Ok(())
+
+  at(s: string) -> bool = src.startsWith(s, pos)
+
+  eat(s: string) -> bool
+    if !at(s) then return false
+    pos += s.byteLength
+    true
+
+  space() -> bool
+    val start = pos
+    while eat(" ") || eat("\t") || eat("\r")
+      ()
+    pos > start
+
+  end -> bool = pos == src.byteLength || at("#")
+
+  word(key: bool = false, schema: bool = false) -> string
+    val start = pos
+    while !end && !at(" ") && !at(
+      "\t"
+    ) && !at("\r") && !at("[") && !at("]") && !at("{") && !at("}") && !at("\"") && !at(",") && !at("\n")
+      if key && at(":")
+        // The separators inside an ISO timestamp belong to the key.
+        if pos - start < 13 then break
+        val prefix = src.slice(start, pos)
+        if !clockPrefix.matches(prefix) && !offsetPrefix.matches(prefix) then break
+      if schema && at("=") then break
+      pos += 1
+    src.slice(start, pos)
+
+  // Look only at the first key token. Colons in strings, timestamps and nested
+  // objects do not mark a new layout. Do not charge the value budget twice.
+  startsFields() -> Result[bool, string]
+    if at("{") || at("[") || at("!") then return Ok(false)
+    val start = pos
+    if at("b64\"") then pos += 3
+    if at("\"") then quoted()?
+    else word(true)
+    space()
+    val found = at(":")
+    pos = start
+    Ok(found)
+
+  quoted() -> Result[string, string]
+    if eat("\"\"\"")
+      val start = pos
+      while pos < src.byteLength && !at("\"\"\"")
+        pos += 1
+      val stop = pos
+      if !eat("\"\"\"") then return Err("unfinished multiline string")
+      return Ok(src.slice(start, stop))
+    if !eat("\"") then return Err("expected quote")
+    val parts = Buffer[string]()
+    while pos < src.byteLength
+      val start = pos
+      while pos < src.byteLength && !at("\"") && !at("\\") && !at("\n") && !at("\r")
+        pos += 1
+      parts.addOne(src.slice(start, pos))
+      if eat("\"") then return Ok(parts.mkString(""))
+      if !eat("\\") then return Err("unterminated string")
+      if eat("n") then parts.addOne("\n")
+      else if eat("t") then parts.addOne("\t")
+      else if eat("r") then parts.addOne("\r")
+      else if eat("\"") then parts.addOne("\"")
+      else if eat("\\") then parts.addOne("\\")
+      else return Err("unknown escape")
+    Err("unterminated string")
+
+  read(depth: int = 0, key: bool = false) -> Result[Value, string]
+    if depth > limits.depth then return Err("nesting limit exceeded")
+    if !at("$")
+      if remaining <= 0 then return Err("expanded value limit exceeded")
+      remaining -= 1
+    if at("\"") then return Ok(Text(quoted()?))
+    if at("b64\"")
+      pos += 3
+      val bytes = encoding.fromBase64(quoted()?).mapErr(e -> "invalid base64")?
+      if bytes.length > limits.binaryBytes then return Err("binary limit exceeded")
+      return Ok(Binary(bytes))
+    if eat("$")
+      val name = word(key)
+      if constants.get(name) is Some(v)
+        charge(v, depth)?
+        return Ok(v)
+      return Err("unknown constant " + name)
+    if eat("!")
+      val name = word(true)
+      if !namePattern.matches(name) || !space() then return Err("invalid tag")
+      return Ok(Tagged(name, read(depth + 1)?))
+    if depth >= limits.depth && (at("{") || at("[")) then return Err("nesting limit exceeded")
+    if eat("{") then return fields(depth + 1, true)
+    if eat("[")
+      val items = Buffer[Value]()
+      space()
+      while !eat("]")
+        items.addOne(read(depth + 1)?)
+        if !space() && !at("]") then return Err("expected space or ]")
+      return Ok(SeqValue(items.toVector))
+    val token = word(key)
+    if token == "" then return Err("expected value")
+    literal(token)
+
+  fields(depth: int, nested: bool) -> Result[Value, string]
+    val pairs = Buffer[(Value, Value)]()
+    space()
+    while !end && !(nested && at("}"))
+      if pairs.length >= limits.fields then return Err("field limit exceeded")
+      val k = read(depth, true)?
+      if !scalarKey(k) then return Err("expected scalar key")
+      if pairs.exists(p -> p.0 == k) then return Err("duplicate key")
+      space()
+      if !eat(":") then return Err("expected colon")
+      space()
+      pairs.addOne((k, read(depth)?))
+      if !space() && !end && !(nested && at("}")) then return Err("expected field separator")
+    if nested && !eat("}") then return Err("expected }")
+    Ok(Obj(pairs.toVector))
+
+private scalarKey(v: Value) -> bool = v match
+  Obj(_) -> false
+  SeqValue(_) -> false
+  Tagged(_, _) -> false
+  _ -> true

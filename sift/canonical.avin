@@ -1,0 +1,47 @@
+module sift
+
+// Compare raw text, so quoting never changes key order. The kind prefix keeps
+// distinct scalar types apart even if their payloads have the same spelling.
+private orderKey(k: Value, token: string) -> string = k match
+  Text(s) -> "string:" + s
+  _ -> k.kind + ":" + token
+
+private canonicalMembers(pairs: Vector[(Value, Value)], depth: int) -> Result[string, string]
+  val fields = Buffer[(string, string)]()
+  for (k, v) in pairs
+    if !scalarKey(k) then return Err("invalid map key")
+    val token = render(k, depth, true)?
+    fields.addOne((orderKey(k, token), token + ": " + render(v, depth, true)?))
+  Ok(fields.toVector.sortBy(p -> p.0).map(p -> p.1).mkString(" "))
+
+// Use one spelling in all contexts, including the first key of a record.
+private canonicalText(s: string) -> string
+  if s.isEmpty || s == "_" || s.startsWith("@") || s.startsWith("$") || s.startsWith("!") then return quote(s)
+  for c in s.charIterator()
+    if " \t\r\n\"#,:[]{}".contains(c.toString()) then return quote(s)
+  if literal(s) == Ok(Text(s)) then s else quote(s)
+
+// Avin renders the shortest round-tripping digits in fixed-point notation.
+// Compare fixed-point with normalized scientific notation, preferring fixed on ties.
+private canonicalReal(x: real) -> string
+  if x == 0.0 then return "0.0"
+  val sign = if x < 0.0 then "-" else ""
+  val raw = x.toString().stripPrefix("-")
+  val dot = raw.indexOf('.')
+  val fixed = if dot < 0 then raw + ".0" else raw
+  val digits = raw.replace(".", "")
+  var first = 0
+  while digits.charAt(first) == '0'
+    first += 1
+  var end = digits.byteLength
+  while digits.charAt(end - 1) == '0'
+    end -= 1
+  val power = (if dot < 0 then raw.byteLength else dot) - first - 1
+  var mantissa = digits.slice(first, first + 1)
+  if end > first + 1 then mantissa += "." + digits.slice(first + 1, end)
+  val scientific = mantissa + "e" + power.toString()
+  sign + (if scientific.byteLength < fixed.byteLength then scientific else fixed)
+
+// Resolve the complete input stream before discarding any directive state.
+canonicalize(text: string, limits: Limits = Limits(), legacyNames: bool = false) -> Result[string, string] =
+  write(parse(text, limits, legacyNames)?, limits, canonical = true)

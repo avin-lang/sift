@@ -1,0 +1,55 @@
+module sift
+
+import avin.io.Reader
+import avin.io.ByteWriter
+
+// Pull one record at a time. A chunk can split a UTF-8 character or contain many records.
+class SiftInput(val source: Reader, val limits: Limits = Limits(), legacyNames: bool = false)
+  val reader = SiftReader(limits, legacyNames)
+  private var chunk = Array.empty[byte]()
+  private var offset = 0
+  private var done = false
+  private var stopped: Option[string] = None
+
+  next() -> Result[Option[Value], string]
+    // After a read or parse failure the next byte may still belong to the
+    // rejected record. Never treat its suffix as a new row.
+    if stopped is Some(reason) then return Err(reason)
+    val result = readRecord()
+    if result is Err(reason) then stopped = Some(reason)
+    result
+
+  private readRecord() -> Result[Option[Value], string]
+    val line = Buffer[byte]()
+    while !done
+      if offset == chunk.length
+        chunk = source.read(16384).mapErr(e -> e.message)?
+        offset = 0
+        done = chunk.length == 0
+      if done || int(chunk(offset)) == 10
+        if !done then offset += 1
+        if !done || line.length > 0
+          val part = string.fromUtf8(line.toArray()).mapErr(e -> "invalid UTF-8")?
+          line.clear()
+          if reader.push(part)? is Some(row) then return Ok(Some(row))
+      else
+        if line.length >= limits.recordBytes then return Err("line too large")
+        line.addOne(chunk(offset))
+        offset += 1
+    reader.finish()?
+    Ok(None)
+
+  nextAs[A: SiftDecoder]() -> Result[Option[A], string]
+    if next()? is Some(row) then return Ok(Some(A.fromSift(row)?))
+    Ok(None)
+
+impl SiftWriter
+  send[A: SiftEncoder](sink: ByteWriter, a: A) -> Result[unit, string]
+    val previous = state.schema
+    val inferred = state.running
+    val line = write(a.toSift())?
+    sink.write(line.utf8) match
+      Ok(_) -> Ok(())
+      Err(e) ->
+        state.restoreLayout(previous, inferred)
+        Err(e.message)

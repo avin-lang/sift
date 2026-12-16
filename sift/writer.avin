@@ -1,0 +1,142 @@
+module sift
+
+import avin.encoding
+
+private quote(s: string) -> string =
+  "\"" + s.replace(
+    "\\",
+    "\\\\"
+  ).replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\""
+
+private spelling(s: string) -> string
+  if s != "_" && namePattern.matches(s) && literal(s) == Ok(Text(s)) then return s
+  quote(s)
+
+private members(pairs: Vector[(Value, Value)], depth: int) -> Result[string, string]
+  val parts = Buffer[string]()
+  for (k, v) in pairs
+    if !scalarKey(k) then return Err("invalid map key")
+    parts.addOne(render(k, depth)? + ": " + render(v, depth)?)
+  Ok(parts.mkString(" "))
+
+private render(v: Value, depth: int, canonical: bool = false) -> Result[string, string]
+  if depth < 0 then return Err("nesting limit exceeded")
+  v match
+    Null -> Ok("null")
+    Bool(b) -> Ok(s"$b")
+    Integer(n) -> Ok(s"$n")
+    Float(x) ->
+      if !x.isFinite then return Err("non-finite real")
+      if canonical then return Ok(canonicalReal(x))
+      val str = x.toString()
+      Ok(if integerPattern.matches(str) then str + ".0" else str)
+    Text(s) -> Ok(if canonical then canonicalText(s) else spelling(s))
+    Decimal(d) -> Ok((if canonical then d.stripTrailingZeros else d).toString() + "d")
+    Day(d) -> Ok(s"$d")
+    Timestamp(t) -> Ok(s"$t")
+    Span(d) -> Ok(s"${d.micros}us")
+    Binary(bytes) -> Ok("b64" + quote(encoding.toBase64(bytes)))
+    SeqValue(items) ->
+      val parts = Buffer[string]()
+      for item in items
+        parts.addOne(render(item, depth - 1, canonical)?)
+      Ok("[" + parts.mkString(" ") + "]")
+    Obj(pairs) ->
+      val body = if canonical then canonicalMembers(pairs, depth - 1)? else members(pairs, depth - 1)?
+      Ok("{" + body + "}")
+    Tagged(name, item) ->
+      if !namePattern.matches(name) then return Err("invalid tag")
+      Ok("!" + name + " " + render(item, depth - 1, canonical)?)
+
+// Each successful call returns one complete line including its LF.
+class SiftWriter(val limits: Limits = Limits(), val running: bool = false, val canonical: bool = false)
+  private val state = SiftReader(limits)
+
+  schema -> Vector[Field] = state.schema
+
+  private emit(line: string) -> Result[string, string]
+    if canonical then return Err("canonical output cannot contain directives")
+    state.push(line)?
+    Ok(line + "\n")
+
+  version() -> Result[string, string] = emit("@version 1")
+
+  metadata(v: Value) -> Result[string, string] = v match
+    Obj(pairs) -> emit("@meta " + members(pairs, limits.depth)?)
+    _ -> Err("expected metadata object")
+
+  constant(name: string, v: Value) -> Result[string, string]
+    if !namePattern.matches(name) then return Err("invalid constant name")
+    emit("@const " + name + " " + render(v, limits.depth)?)
+
+  use(name: string) -> Result[string, string]
+    if !namePattern.matches(name) then return Err("invalid schema name")
+    emit("@use " + name)
+
+  define(fields: Vector[Field], name: string = "") -> Result[string, string]
+    if name != "" && !namePattern.matches(name) then return Err("invalid schema name")
+    val parts = Buffer[string]()
+    parts.addOne("@schema")
+    if name != ""
+      parts.addOne(name)
+      parts.addOne("=")
+    for f in fields
+      if !namePattern.matches(f.name) || (f.kind != "" && !namePattern.matches(f.kind)) then return Err("invalid field")
+      var token = f.name
+      if f.kind != "" then token += ":" + f.kind
+      if f.nullable then token += "?"
+      if f.fallback is Some(v) then token += "=" + render(v, limits.depth)?
+      parts.addOne(token)
+    emit(parts.mkString(" "))
+
+  private sameOrder(pairs: Vector[(Value, Value)], cols: Vector[Field]) -> bool
+    if pairs.length != cols.length then return false
+    var i = 0
+    for f in cols
+      if pairs(i).0 != Text(f.name) then return false
+      i += 1
+    true
+
+  write(v: Value, checkpoint: bool = false) -> Result[string, string]
+    if v is Obj(pairs)
+      if canonical
+        if running then return Err("canonical and running modes are incompatible")
+        val line = if pairs.isEmpty then "{}" else canonicalMembers(pairs, limits.depth)?
+        // Validate duplicates and configured limits without retaining an inferred layout.
+        SiftReader(limits).push(line)?
+        return Ok(line + "\n")
+      val cols = state.schema
+      if checkpoint && !state.running && !cols.isEmpty then return Err("clear the explicit schema before a checkpoint")
+      val describe = state.running && (!running || checkpoint || !sameOrder(pairs, cols))
+      if cols.isEmpty || describe
+        if pairs.isEmpty then return emit("{}")
+        return emit(members(pairs, limits.depth)?)
+      val parts = Buffer[string]()
+      if state.running
+        for (_, item) in pairs
+          parts.addOne(render(item, limits.depth)?)
+        // A standalone {} is an empty record. Keep a sole empty map keyed.
+        if parts.length == 1 && parts(0) == "{}" then return emit(members(pairs, limits.depth)?)
+        return emit(parts.mkString(" "))
+      var used = 0
+      for f in cols
+        if v.get(f.name) is Some(item)
+          used += 1
+          parts.addOne(render(item, limits.depth)?)
+        else parts.addOne("_")
+      if used != pairs.length then return Err("unexpected or duplicate field")
+      return emit(parts.mkString(" "))
+    Err("expected record object")
+
+write(
+    rows: Vector[Value],
+    limits: Limits = Limits(),
+    running: bool = false,
+    canonical: bool = false
+) -> Result[string, string]
+  if running && canonical then return Err("canonical and running modes are incompatible")
+  val out = SiftWriter(limits, running, canonical)
+  val lines = Buffer[string]()
+  for row in rows
+    lines.addOne(out.write(row)?)
+  Ok(lines.mkString(""))

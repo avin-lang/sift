@@ -1,0 +1,129 @@
+module tests
+
+import sift
+import sift.{SiftEncoder, SiftDecoder, SiftKey, SiftTag, Value}
+
+type Nested = Vector[Map[string, List[Option[Result[Either[int, string], string]]]]]
+
+@test("nested collections distinguish absence, application failure and either branch")
+nestedBranches()
+  val text = "item: [{a: [null !ok !left 5 !ok !right hello !err oops]} {b: []}]"
+  val box = must(sift.decode[Envelope[Nested]](text))
+  val expected: List[Option[Result[Either[int, string], string]]] = [
+    None,
+    Some(Ok(Left(5))),
+    Some(Ok(Right("hello"))),
+    Some(Err("oops"))
+  ]
+  assert(box.item(0)("a") == expected)
+  assert(box.item(1)("b").isEmpty)
+  assertEq(must(sift.encode(box)), text + "\n")
+
+@test("bad nested leaves identify the field, map value and element indexes")
+nestedFailure()
+  for bad in ["!ok !left false", "!err 5", "!ok !right null", "!unknown 1"]
+    val text = "item: [{} {x: [null null " + bad + "]}]"
+    sift.decode[Envelope[Nested]](text) match
+      Ok(_) -> fail("accepted " + bad)
+      Err(e) -> assert(e.contains("item: [1] value[0] [2]"))
+
+@test("binary override applies to the innermost byte array only")
+nestedBinary()
+  val text = "value: [[b64\"\" b64\"AA==\"] [] [b64\"/w==\"]]"
+  val c = sift.codec[Array[Vector[Array[byte]]]]()
+  val matrix = must(c.decode(text))
+  assertEq(matrix(0)(0).length, 0)
+  assertEq(matrix(0)(1)(0), byte(0))
+  assert(matrix(1).isEmpty)
+  assertEq(matrix(2)(0)(0), byte(255))
+  assertEq(must(c.encode(matrix)), text + "\n")
+  assert(!c.decode("value: [[[1 2]]]").isOk)
+
+@test("constant in a default can supply a nested generic value")
+constantGeneric()
+  val text = "@const result !ok !left 17\n@schema item:array=[{x: [$result]}]\n_"
+  val item = must(sift.decode[Envelope[Nested]](text)).item
+  assertEq(must(sift.codec[Nested]().encode(item)), "value: [{x: [!ok !left 17]}]\n")
+
+data TwoNames(@SiftKey("id") first: int, @SiftKey("id") second: int) derives SiftEncoder, SiftDecoder
+
+@test("two derived fields cannot silently consume one key")
+fieldCollision()
+  assert(!sift.encode(TwoNames(1, 2)).isOk)
+  assert(sift.decode[TwoNames]("id: 7") == Err("ambiguous field id"))
+
+@SiftTag("kind")
+data Conflicting derives SiftEncoder, SiftDecoder
+  BadKind(kind: string)
+  GoodKind(n: int)
+
+@test("variant discriminator cannot double as a payload field")
+discriminatorCollision()
+  assert(sift.decode[Conflicting]("kind: BadKind") == Err("ambiguous field kind"))
+  assert(must(sift.decode[Conflicting]("kind: GoodKind n: 3")) == GoodKind(3))
+
+data SameTag derives SiftEncoder, SiftDecoder
+  @SiftKey("same") FirstTag
+  @SiftKey("same") SecondTag
+
+@test("ambiguous variant labels never silently select the first variant")
+tagCollision()
+  assert(sift.decode[SameTag]("type: same") == Err("ambiguous variant same"))
+
+@test("unknown fields skip deep structures without affecting known defaults")
+extraFields()
+  val dataRow = "future: {payload: [!other {value: null}]} actions: [{id: 3 type: Login other: []}] user: Ana"
+  assert(must(sift.decode[Event](dataRow)) == Event("Ana", [Login(3)], None))
+
+@test("typed decode from a manually constructed tree rejects duplicate field keys")
+treeDuplicates()
+  val raw = sift.Obj([(sift.Text("item"), sift.Integer(1)), (sift.Text("item"), sift.Integer(2))])
+  assert(Envelope[int].fromSift(raw) == Err("duplicate field item"))
+
+@test("typed key normalization must not silently discard an entry")
+mapCollisions()
+  val c = sift.codec[Map[BigInt, string]]()
+  assert(!c.decode("value: !entries [[1 one] [!bigint \"1\" two]]").isOk)
+  assert(!c.decode("value: !entries [[1 one] [!bigint \"01\" two]]").isOk)
+  assert(!c.decode("value: !entries [[1 one] [1 two]]").isOk)
+
+import sift.SiftOmit
+
+data Cached(
+    @SiftKey("name") current: string,
+    @SiftOmit @ SiftKey("name") old: string = "unset"
+) derives SiftEncoder, SiftDecoder
+
+@test("omitted fields never claim a wire name")
+omittedCollision()
+  val obj = must(sift.decode[Cached]("name: new"))
+  assertEq(obj.current, "new")
+  assertEq(obj.old, "unset")
+  assertEq(must(sift.encode(obj)), "name: new\n")
+
+data Keyed(@SiftKey("1") one: string, @SiftKey("null") missing: bool) derives SiftEncoder, SiftDecoder
+
+@test("derived fields use string keys even beside scalar lookalikes")
+keyKinds()
+  val obj = must(sift.decode[Keyed]("1: 42 \"1\": hello null: other \"null\": true"))
+  assertEq(obj.one, "hello")
+  assert(obj.missing)
+  assertEq(must(sift.encode(obj)), "\"1\": hello \"null\": true\n")
+
+@test("invalid variant tags never fall back to the first variant")
+badLabels()
+  for input in ["{}", "kind: 0", "kind: null", "kind: stop", "type: Stop", "kind: Unknown"]
+    assert(sift.decode[Command](input) == Err("missing or unknown variant"))
+
+@test("typed values reject non-object input with a field path")
+nestedObject()
+  assert(sift.decode[Envelope[Command]]("item: []") == Err("item: expected object"))
+
+@test("nullable defaults apply only to missing fields")
+optionDefault()
+  val c = sift.codec[DefaultOption]()
+  assert(must(c.decode("value: {}")).field == Some(5))
+  assert(must(c.decode("value: {field: null}")).field == None)
+  assert(must(c.decode("value: {field: 0}")).field == Some(0))
+
+data DefaultOption(field: Option[int] = Some(5)) derives SiftEncoder, SiftDecoder

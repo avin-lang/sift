@@ -1,0 +1,244 @@
+module sift
+
+import avin.time.Date
+import avin.time.Duration
+import avin.time.Instant
+
+trait SiftEncoder
+  toSift() -> Value
+  static encodeArray(items: Array[Self]) -> Value = items.toVector.toSift()
+
+trait SiftDecoder: Missable
+  static fromSift(v: Value) -> Result[Self, string]
+  static decodeArray(v: Value) -> Result[Array[Self], string] = Ok(Vector[Self].fromSift(v)?.toArray())
+
+data SiftKey(name: string)
+impl Annotation for SiftKey
+
+data SiftTag(name: string)
+impl Annotation for SiftTag
+
+object SiftOmit: Annotation
+
+private discriminator(t: TypeShape) -> string = t.annotation[SiftTag]().map(a -> a.name).getOrElse("type")
+private label(v: VariantShape) -> string = v.annotation[SiftKey]().map(a -> a.name).getOrElse(v.name)
+
+private key(f: FieldShape) -> string = f.annotation[SiftKey]().map(a -> a.name).getOrElse(f.name)
+
+encode[A: SiftEncoder](
+    a: A,
+    canonical: bool = false
+) -> Result[string, string] = SiftWriter(canonical = canonical).write(a.toSift())
+
+decode[A: SiftDecoder](text: string) -> Result[A, string]
+  val rows = parse(text)?
+  if rows.length != 1 then return Err("expected one record")
+  A.fromSift(rows(0))
+
+impl Missable for Value
+
+impl SiftEncoder for Value
+  toSift() -> Value = self
+
+impl SiftDecoder for Value
+  static fromSift(v: Value) -> Result[Value, string] = Ok(v)
+
+impl SiftEncoder for int
+  toSift() -> Value = Integer(long(self))
+
+impl SiftDecoder for int
+  static fromSift(v: Value) -> Result[int, string]
+    if v is Integer(n)
+      if n >= -2147483648 && n <= 2147483647 then return Ok(int(n))
+    Err("expected 32-bit integer")
+
+impl SiftEncoder for long
+  toSift() -> Value = Integer(self)
+
+impl SiftDecoder for long
+  static fromSift(v: Value) -> Result[long, string] = v match
+    Integer(x) -> Ok(x)
+    _ -> Err("expected long")
+
+impl SiftEncoder for bool
+  toSift() -> Value = Bool(self)
+
+impl SiftDecoder for bool
+  static fromSift(v: Value) -> Result[bool, string] = v match
+    Bool(x) -> Ok(x)
+    _ -> Err("expected bool")
+
+impl SiftEncoder for string
+  toSift() -> Value = Text(self)
+
+impl SiftDecoder for string
+  static fromSift(v: Value) -> Result[string, string] = v match
+    Text(x) -> Ok(x)
+    _ -> Err("expected string")
+
+impl SiftEncoder for real
+  toSift() -> Value = Float(self)
+
+impl SiftDecoder for real
+  static fromSift(v: Value) -> Result[real, string] = v match
+    Float(x) -> Ok(x)
+    _ -> Err("expected real")
+
+impl SiftEncoder for BigDecimal
+  toSift() -> Value = Decimal(self)
+
+impl SiftDecoder for BigDecimal
+  static fromSift(v: Value) -> Result[BigDecimal, string] = v match
+    Decimal(x) -> Ok(x)
+    _ -> Err("expected BigDecimal")
+
+impl SiftEncoder for Date
+  toSift() -> Value = Day(self)
+
+impl SiftDecoder for Date
+  static fromSift(v: Value) -> Result[Date, string] = v match
+    Day(x) -> Ok(x)
+    _ -> Err("expected Date")
+
+impl SiftEncoder for Instant
+  toSift() -> Value = Timestamp(self)
+
+impl SiftDecoder for Instant
+  static fromSift(v: Value) -> Result[Instant, string] = v match
+    Timestamp(x) -> Ok(x)
+    _ -> Err("expected Instant")
+
+impl SiftEncoder for Duration
+  toSift() -> Value = Span(self)
+
+impl SiftDecoder for Duration
+  static fromSift(v: Value) -> Result[Duration, string] = v match
+    Span(x) -> Ok(x)
+    _ -> Err("expected Duration")
+
+impl[A: SiftEncoder] SiftEncoder for Array[A]
+  toSift() -> Value = A.encodeArray(self)
+
+impl[A: SiftDecoder] SiftDecoder for Array[A]
+  static fromSift(v: Value) -> Result[Array[A], string] = A.decodeArray(v)
+
+impl[A: SiftEncoder] SiftEncoder for Option[A]
+  toSift() -> Value = self match
+    Some(x) ->
+      val item = x.toSift()
+      if item == Null || item is Tagged("some", _) then Tagged("some", item) else item
+    None -> Null
+
+impl[A: SiftDecoder] SiftDecoder for Option[A]
+  static fromSift(v: Value) -> Result[Option[A], string] =
+    v match
+      Null -> Ok(None)
+      Tagged("some", inner) -> Ok(Some(A.fromSift(inner)?))
+      _ -> Ok(Some(A.fromSift(v)?))
+
+impl[A: SiftEncoder] SiftEncoder for Vector[A]
+  toSift() -> Value = SeqValue(self.map(a -> a.toSift()))
+
+impl[A: SiftDecoder] SiftDecoder for Vector[A]
+  static fromSift(v: Value) -> Result[Vector[A], string]
+    if v is SeqValue(items)
+      val out = Buffer[A]()
+      for item in items
+        out.addOne(A.fromSift(item).mapErr(e -> s"[${out.length}] $e")?)
+      return Ok(out.toVector)
+    Err("expected array")
+
+impl[A: SiftEncoder] SiftEncoder for List[A]
+  toSift() -> Value = self.toVector.toSift()
+
+impl[A: SiftDecoder] SiftDecoder for List[A]
+  static fromSift(v: Value) -> Result[List[A], string] = Vector[A].fromSift(v).map(xs -> xs.toList)
+
+derive SiftEncoder for T
+  toSift() -> Value
+    val fields = Buffer[(Value, Value)]()
+    T.walk(self, Collect(fields, T.shape()))
+    Obj(fields.toVector)
+
+private data Collect(fields: Buffer[(Value, Value)], shape: TypeShape)
+
+impl ShapeVisitor for Collect
+  variant(v: VariantShape) -> Collect
+    if shape.variantCount > 1 then fields.addOne((Text(discriminator(shape)), Text(label(v))))
+    self
+
+impl Collect
+  field[F: SiftEncoder](f: FieldShape, value: F) -> Collect
+    if !f.has(SiftOmit) then fields.addOne((Text(key(f)), value.toSift()))
+    self
+
+derive SiftDecoder for T
+  static fromSift(v: Value) -> Result[T, string] = T.build(Construct(v))
+
+private class Construct(val obj: Value)
+  var index = 0
+  var values = Map.empty[string, Value]()
+  var claimed = Set.empty[string]()
+
+impl ShapeBuilder[string] for Construct
+  variant(t: TypeShape) -> Result[int, string]
+    // fromSift also accepts manually constructed trees that bypass the parser.
+    if obj is Obj(entries)
+      for (k, value) in entries
+        if k is Text(name)
+          if values.contains(name) then return Err("duplicate field " + name)
+          values = values.updated(name, value)
+    else return Err("expected object")
+    if t.variantCount == 1 then return Ok(0)
+    val tag = discriminator(t)
+    claimed = claimed.incl(tag)
+    if values.get(tag) is Some(Text(name))
+      val matches = t.variants.filter(v -> label(v) == name)
+      if matches.length > 1 then return Err("ambiguous variant " + name)
+      if matches.length == 1 then return Ok(matches(0).index)
+    Err("missing or unknown variant")
+
+  next(v: VariantShape) -> Result[Option[int], string]
+    while index < v.fields.length
+      val f = v.fields(index)
+      index += 1
+      if !f.has(SiftOmit)
+        val name = key(f)
+        if claimed.contains(name) then return Err("ambiguous field " + name)
+        claimed = claimed.incl(name)
+        if values.contains(name) then return Ok(Some(f.index))
+    Ok(None)
+
+  duplicate(f: FieldShape) -> string = "duplicate " + key(f)
+
+impl Construct
+  field[F: SiftDecoder](f: FieldShape) -> Result[F, string] =
+    F.fromSift(values(key(f))).mapErr(e -> key(f) + ": " + e)
+
+  missing[F: SiftDecoder](f: FieldShape) -> Result[F, string] = F.whenMissing() match
+    Some(x) -> Ok(x)
+    None -> Err("missing " + key(f))
+
+impl SiftEncoder for byte
+  override static encodeArray(items: Array[byte]) -> Value = Binary(items.toVector)
+  toSift() -> Value = Integer(long(int(self)))
+
+impl SiftDecoder for byte
+  override static decodeArray(v: Value) -> Result[Array[byte], string] = v match
+    Binary(bytes) -> Ok(bytes.toArray())
+    _ -> Err("expected binary")
+  static fromSift(v: Value) -> Result[byte, string]
+    if v is Integer(n)
+      if n >= 0 && n <= 255 then return Ok(byte(int(n)))
+    Err("expected byte in 0..255")
+
+impl SiftEncoder for char
+  toSift() -> Value = Text(self.toString())
+
+impl SiftDecoder for char
+  static fromSift(v: Value) -> Result[char, string]
+    if v is Text(s)
+      if s.nonEmpty
+        val c = s.charAt(0)
+        if c.toString() == s then return Ok(c)
+    Err("expected one character")

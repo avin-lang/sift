@@ -1,0 +1,228 @@
+module sift
+
+data Field(name: string, kind: string = "", nullable: bool = false, fallback: Option[Value] = None) derives Eq
+
+impl Field
+  check(v: Value) -> Result[Value, string]
+    if kind == "" || kind == v.kind || (nullable && v == Null) then return Ok(v)
+    if kind == "number" && inferredKind(v) == "number" then return Ok(v)
+    Err(s"$name expected $kind, got ${v.kind}")
+
+  widen(v: Value) -> Field
+    if kind == "null" && v != Null then return Field(name, inferredKind(v), true)
+    if v == Null && kind != "null" then return Field(name, kind, true)
+    self
+
+private inferredKind(v: Value) -> string = v match
+  Integer(_) -> "number"
+  Float(_) -> "number"
+  _ -> v.kind
+
+private infer(row: Value) -> Vector[Field]
+  val fields = Buffer[Field]()
+  if row is Obj(entries)
+    for (k, v) in entries
+      if k is Text(name) then fields.addOne(Field(name, inferredKind(v)))
+      else return Vector.empty[Field]()
+  fields.toVector
+
+private column(c: Cursor, token: string) -> Result[Field, string]
+  val parts = token.stripSuffix("?").split(":")
+  if parts.length > 2 || !namePattern.matches(parts(0)) then return Err("invalid field " + token)
+  val id = if parts.length == 2 then parts(1) else ""
+  val kind = id match
+    "datetime" -> "timestamp"
+    "float" -> "real"
+    "object" -> "map"
+    _ -> id
+  if parts.length == 2 && ![
+    "null", "number", "int", "real", "string", "bool", "date", "timestamp", "duration", "binary", "decimal", "array",
+    "map", "tag"
+  ].contains(kind)
+    return Err("unknown type " + id)
+  val f = Field(parts(0), kind, token.endsWith("?"))
+  if !c.eat("=") then return Ok(f)
+  Ok(Field(f.name, kind, f.nullable, Some(f.check(c.read()?)?)))
+
+class SiftReader(val limits: Limits = Limits(), val legacyNames: bool = false)
+  private var constants = Map.empty[string, Value]()
+  private var schemas = Map.empty[string, Vector[Field]]()
+  private var implicitLayout = false
+  private var active = Vector.empty[Field]()
+  private var info = Obj(Vector.empty[(Value, Value)]())
+  private val pending = Buffer[string]()
+  private var buffered = 0
+  private var line = 0
+
+  metadata -> Value = info
+  running -> bool = implicitLayout
+  schema -> Vector[Field] = active
+
+  // Data records can change the layout but never the directive tables.
+  private restoreLayout(fields: Vector[Field], inferred: bool)
+    active = fields
+    implicitLayout = inferred
+
+  // Only a standalone equals sign declares a name. An attached one starts a default.
+  private schemaName(c: Cursor) -> Result[string, string]
+    val start = c.pos
+    val first = c.word(false, true)
+    val separated = c.space()
+    if first == "@-" && separated then return Ok("")
+    if first.startsWith("@")
+      val id = first.stripPrefix("@")
+      if !namePattern.matches(id) || !separated then return Err("invalid schema name")
+      return Ok(id)
+    if separated && c.eat("=")
+      if !namePattern.matches(first) then return Err("invalid schema name")
+      if !c.space() then return Err("expected space after schema =")
+      return Ok(first)
+    if legacyNames && separated && namePattern.matches(first) && (c.at("...") || looksTyped(c))
+      return Ok(first)
+    c.pos = start
+    Ok("")
+
+  private define(c: Cursor) -> Result[unit, string]
+    val name = schemaName(c)?
+    val cols = Buffer[Field]()
+    while !c.end
+      val token = c.word(false, true)
+      if token == "" then return Err("expected schema field")
+      if token.startsWith("...")
+        val base = token.sliceFrom(3)
+        if schemas.get(base) is Some(fs)
+          for f in fs
+            if cols.exists(x -> x.name == f.name) then return Err("duplicate field " + f.name)
+            cols.addOne(f)
+        else return Err("unknown schema " + base)
+      else
+        val f = column(c, token)?
+        if cols.exists(x -> x.name == f.name) then return Err("duplicate field " + f.name)
+        cols.addOne(f)
+      if cols.length > limits.fields then return Err("schema too large")
+      if !c.space() && !c.end then return Err("expected space")
+    if name != ""
+      if cols.length == 0 || schemas.contains(name) then return Err("empty or duplicate schema")
+      if schemas.size >= limits.definitions then return Err("schema limit exceeded")
+      schemas = schemas.updated(name, cols.toVector)
+    else
+      active = cols.toVector
+      implicitLayout = false
+    Ok(())
+
+  private directive(c: Cursor) -> Result[unit, string]
+    val op = c.word()
+    if !c.space() && !c.end then return Err("expected space after directive")
+    if op == "@schema" then return define(c)
+    if op == "@meta"
+      info = c.fields(0, false)?
+      return Ok(())
+    val name = c.word()
+    if !c.space() && !c.end then return Err("expected space after name")
+    if op == "@const"
+      if !namePattern.matches(name) || constants.contains(name) then return Err("invalid or duplicate constant")
+      if constants.size >= limits.definitions then return Err("constant limit exceeded")
+      val v = c.read()?
+      c.space()
+      if !c.end then return Err("extra constant input")
+      constants = constants.updated(name, v)
+      return Ok(())
+    if !c.end then return Err("unexpected directive input")
+    if op == "@version" && name == "1" then return Ok(())
+    if op == "@use"
+      if schemas.get(name) is Some(fs)
+        active = fs
+        implicitLayout = false
+        return Ok(())
+      return Err("unknown schema " + name)
+    Err("unknown directive or unsupported version")
+
+  private record(c: Cursor) -> Result[Option[Value], string]
+    c.space()
+    if c.end then return Ok(None)
+    if c.at("@")
+      directive(c)?
+      return Ok(None)
+    if active.isEmpty || implicitLayout
+      if c.at("{}")
+        val start = c.pos
+        c.pos += 2
+        c.space()
+        if c.end
+          active = Vector.empty[Field]()
+          implicitLayout = false
+          return Ok(Some(Obj(Vector.empty[(Value, Value)]())))
+        c.pos = start
+      if active.isEmpty || c.startsFields()?
+        val row = c.fields(0, false)?
+        active = infer(row)
+        implicitLayout = !active.isEmpty
+        return Ok(Some(row))
+    val pairs = Buffer[(Value, Value)]()
+    // Commit inferred types only after the complete positional row passes validation.
+    val nextFields = Buffer[Field]()
+    for f in active
+      val start = c.pos
+      val omitted = c.end || c.word() == "_"
+      c.pos = start
+      if omitted
+        if !c.end then c.pos += 1
+        if f.fallback is Some(v)
+          c.charge(v, 0)?
+          pairs.addOne((Text(f.name), v))
+        else return Err("missing field " + f.name)
+      else
+        val value = c.read()?
+        val field = if implicitLayout then f.widen(value) else f
+        pairs.addOne((Text(f.name), field.check(value)?))
+        if implicitLayout then nextFields.addOne(field)
+      if !c.space() && !c.end then return Err("expected space")
+    if !c.end then return Err("extra positional value")
+    if implicitLayout then active = nextFields.toVector
+    Ok(Some(Obj(pairs.toVector)))
+
+  private oversized() -> Result[Option[Value], string]
+    pending.clear()
+    buffered = 0
+    Err(s"line $line: record too large")
+
+  // Feed one physical line without its LF. A directive or partial record yields None.
+  push(part: string) -> Result[Option[Value], string]
+    if part.contains("\n") then return Err("push expects one physical line without LF")
+    line += 1
+    if limits.recordBytes < 0 || part.byteLength > limits.recordBytes - buffered then return oversized()
+    if buffered > 0 && !part.contains("\"\"\"")
+      if part.byteLength == limits.recordBytes - buffered then return oversized()
+      pending.addOne(part)
+      buffered += part.byteLength + 1
+      return Ok(None)
+    pending.addOne(part)
+    val raw = pending.mkString("\n")
+    pending.clear()
+    buffered = 0
+    val c = Cursor(raw, limits, constants)
+    record(c) match
+      Err("unfinished multiline string") ->
+        if raw.byteLength >= limits.recordBytes then return oversized()
+        pending.addOne(raw)
+        buffered = raw.byteLength + 1
+        Ok(None)
+      Err(e) -> Err(s"line $line, record byte ${c.pos + 1}: $e")
+      Ok(v) -> Ok(v)
+
+  finish() -> Result[unit, string] =
+    if buffered == 0 then Ok(()) else Err(s"line $line: unfinished multiline string")
+
+private looksTyped(c: Cursor) -> bool
+  val start = c.pos
+  val token = c.word(false, true)
+  c.pos = start
+  token.contains(":")
+
+parse(text: string, limits: Limits = Limits(), legacyNames: bool = false) -> Result[Vector[Value], string]
+  val reader = SiftReader(limits, legacyNames)
+  val rows = Buffer[Value]()
+  for part in text.split("\n")
+    if reader.push(part)? is Some(v) then rows.addOne(v)
+  reader.finish()?
+  Ok(rows.toVector)

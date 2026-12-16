@@ -1,0 +1,65 @@
+module tests
+
+import sift
+import sift.Field
+
+@test("writer emits a standalone equals sign only for named declarations")
+schemaSpelling()
+  val w = sift.SiftWriter()
+  val fields = [Field("id"), Field("active", "bool")]
+  assertEq(must(w.define(fields, "user")), "@schema user = id active:bool\n")
+  assertEq(must(w.define(fields)), "@schema id active:bool\n")
+  assertEq(must(w.define(Vector.empty[Field]())), "@schema\n")
+  assert(!w.define(Vector.empty[Field](), "empty").isOk)
+
+@test("the first untyped field remains a field even before a typed field")
+anonymousMixed()
+  val rows = must(sift.parse("@schema user id:int\nAlice 7"))
+  assert(rows(0).get("user") == Some(sift.Text("Alice")))
+  assert(!sift.parse("@schema user id:int\n@use user").isOk)
+
+@test("a named declaration leaves the active layout unchanged until use")
+explicitSelection()
+  val rows = must(sift.parse("@schema x:int\n@schema person = id name\n42\n@use person\n1 Alice"))
+  assert(rows(0).get("x") == Some(sift.Integer(42)))
+  assert(rows(1).get("name") == Some(sift.Text("Alice")))
+
+@test("attached equals is a field default, including on the first field")
+attachedDefault()
+  val rows = must(sift.parse("@schema name=guest id:int\n_ 7\n@schema flags = active:bool=true\n@use flags\n_"))
+  assert(rows(0).get("name") == Some(sift.Text("guest")))
+  assert(rows(1).get("active") == Some(sift.Bool(true)))
+
+@test("composition after an untyped field and tab-separated declaration")
+spreadNames()
+  val rows = must(sift.parse("@schema\tbase\t=\tx:int # base\n@schema label ...base\na 1"))
+  assert(rows(0).get("label") == Some(sift.Text("a")))
+  assert(rows(0).get("x") == Some(sift.Integer(1)))
+
+@test("reject malformed named declarations without committing state")
+brokenNames()
+  val r = sift.SiftReader()
+  must(r.push("@schema ok:int"))
+  for s in [
+    "@schema = x",
+    "@schema name =",
+    "@schema name = # empty",
+    "@schema name =x",
+    "@schema name= x",
+    "@schema 2bad = x",
+    "@schema a:int = x",
+    "@schema name = = x",
+    "@schema name = x x"
+  ]
+    if r.push(s).isOk then fail("accepted " + s)
+  assert(!r.push("@use name").isOk)
+  assert(must(r.push("3")).get.get("ok") == Some(sift.Integer(3)))
+
+@test("old explicit markers still read and heuristic names require opt-in")
+oldNames()
+  val old = "@schema user id:int name:string\n@use user\n1 Alice"
+  val rows = must(sift.parse(old, legacyNames = true))
+  assert(rows == must(sift.parse("@schema @user id:int name:string\n@use user\n1 Alice")))
+  assert(rows == must(sift.parse("@schema @- id name:string\n1 Alice")))
+  val input = sift.SiftInput(SplitInput(old.utf8, 5), legacyNames = true)
+  assert(must(input.next()) == Some(rows(0)))
