@@ -4,11 +4,11 @@ Tested with Avin 0.0.54 on macOS. No confirmed compiler defect was needed to exp
 
 ## Real parsing loses the reason for failure
 
-`"1e9999".toRealOption()` and `"hello".toRealOption()` both return None. This is awkward for a format where an unquoted word can be a string. The first reader treated overflow as text. The reader now checks numeric syntax separately and returns an error for a numeric token that failed conversion. A diagnostic conversion distinguishing invalid syntax from overflow would simplify this. The boundary test covers this case. The Avin runtime implementation in `runtime/avin/rt/text.sysl` maps both failures and non-finite results to NaN. The string library maps NaN to None, so a successful `toRealOption()` cannot reach the SIFT reader’s non-finite guard with this runtime.
+`"1e9999".toRealOption()` and `"hello".toRealOption()` both return None. Resolved in Avin 0.0.61: `toRealResult()` answers `NumberOutOfRange` for the first and `NotANumber` for the second. The SIFT reader does not need it, because its classifier checks the grammar's real syntax on the bytes before converting, so a failed conversion of a real-shaped word is always overflow and reports "real out of range".
 
 ## Duration conversion needs a checked path
 
-Avin represents Duration in signed long microseconds. The standard duration constructors trap when scaling overflows, which would terminate a reader on untrusted input. The literal reader checks the count against long.MinValue and long.MaxValue divided by the positive unit scale before multiplying. The malformed-input test includes 9223372036854775807h. A checked constructor returning Option or Result would remove this manual range check.
+Avin represents Duration in signed long microseconds, and its constructors trap when scaling overflows. Resolved in Avin 0.0.61: `long.multiplyOption` (and `Duration.multiplyOption`) scale with a checked result, and the reader uses it, so `9223372036854775807h` is an error rather than a trap.
 
 ## Time precision
 
