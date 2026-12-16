@@ -532,6 +532,16 @@ impl SiftReader
       Ok(None) -> Ok(None)
       Err(e) -> Err(e))
 
+  // `pushAs`, but a record that is not an `A` is Ok(Some(Err)) rather than an error of the push, so a
+  // caller can tell it from an error in the text. Its message is the one `pushAs` gives: the line and
+  // column the decoder found it out, then what it found.
+  private pushTyped[A: SiftDecoder](part: string) -> Result[Option[Result[A, string]], string] =
+    pushWith[Result[A, string]](part, c -> recordAs[A](c) match
+      Ok(Some(Ok(x))) -> Ok(Some(Ok(x)))
+      Ok(Some(Err(f))) -> Ok(Some(Err(located(c.src, 0, firstLine, f.at, f.message))))
+      Ok(None) -> Ok(None)
+      Err(e) -> Err(e))
+
 // Every record of `text` decoded straight to an `A`, as `parse` reads them.
 decodeAll[A: SiftDecoder](text: string, limits: Limits = Limits()) -> Result[Vector[A], string] =
   SiftReader(limits).readAllAs[A](text)

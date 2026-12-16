@@ -16,12 +16,13 @@ class SiftInput(val source: Reader, val limits: Limits = Limits())
 
   next() -> Result[Option[Value], string] = pull[Value](part -> reader.push(part))
 
-  // The next record decoded straight to an `A`. A record that is not an `A` is an error that leaves
-  // the input at the next record.
+  // The next record decoded straight to an `A`. A record that is not an `A` is an error at the line
+  // and column the decoder found it out, as `next` reports an error in the text, and leaves the input
+  // at the next record.
   nextAs[A: SiftDecoder]() -> Result[Option[A], string] =
-    pull[Result[A, Failure]](part -> reader.pushWith[Result[A, Failure]](part, c -> reader.recordAs[A](c)))? match
+    pull[Result[A, string]](part -> reader.pushTyped[A](part))? match
       Some(Ok(x)) -> Ok(Some(x))
-      Some(Err(f)) -> Err(f.message)
+      Some(Err(e)) -> Err(e)
       None -> Ok(None)
 
   // The next record, read with `push`, which stands where `reader.push` would.

@@ -298,7 +298,7 @@ pullStreamRecovers()
   val text = "x: 1 y: 2\nx: bad y: 2\ny: 4 x: 3"
   val input = sift.SiftInput(SplitInput(text.utf8, 5))
   assert(must(input.nextAs[PullPoint]()) == Some(PullPoint(1, 2)))
-  assert(failure(input.nextAs[PullPoint]()).startsWith("x: "))
+  assert(failure(input.nextAs[PullPoint]()).startsWith("line 2, column "))
   assert(must(input.nextAs[PullPoint]()) == Some(PullPoint(3, 4)))
   assert(must(input.nextAs[PullPoint]()) == None)
   val r = sift.SiftReader()
@@ -359,3 +359,20 @@ pullTextErrors()
     assertEq(failure(sift.SiftReader().readAllAs[PullPoint](text)), expected)
     assertEq(pullNextAsError(text), pullNextError(text))
     assertEq(pullPushError(text, true), pullPushError(text, false))
+
+@test("next, nextAs, pushAs and readAllAs report an error as line, column and message")
+pullErrorFormat()
+  val textError = "x: 1 y: 2\nx: [1 y: 2"
+  val textMessage = "line 2, column 9: quote strings containing a colon"
+  assertEq(pullNextError(textError), textMessage)
+  assertEq(pullNextAsError(textError), textMessage)
+  assertEq(pullPushError(textError, true), textMessage)
+  assertEq(failure(sift.SiftReader().readAllAs[PullPoint](textError)), textMessage)
+  // A record that is not a `PullPoint`, on one line and on the last of the three lines it spans.
+  for (decodeError, decodeMessage) in [
+    ("x: 1 y: 2\nx: bad y: 2", "line 2, column 8: x: expected integer or !bigint"),
+    ("x: 1 y: 2\nz: \"\"\"a\nb\"\"\" x: bad y: 2", "line 3, column 13: x: expected integer or !bigint")
+  ]
+    assertEq(pullNextAsError(decodeError), decodeMessage)
+    assertEq(pullPushError(decodeError, true), decodeMessage)
+    assertEq(failure(sift.SiftReader().readAllAs[PullPoint](decodeError)), decodeMessage)
