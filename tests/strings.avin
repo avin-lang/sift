@@ -1,7 +1,7 @@
 module tests
 
-import sift
-import sift.Value
+import dev.avinlang.sift
+import dev.avinlang.sift.Value
 
 // The value of field x in the only record of `text`.
 private fieldX(text: string) -> Result[Value, string]

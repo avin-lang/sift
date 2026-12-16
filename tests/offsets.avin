@@ -1,7 +1,7 @@
 module tests
 
-import sift
-import sift.Value
+import dev.avinlang.sift
+import dev.avinlang.sift.Value
 
 private stamp(text: string) -> Result[Value, string]
   val rows = sift.parse("x: " + text)?

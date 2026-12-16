@@ -29,7 +29,7 @@ active: false id: 2 name: Bob
 ## Avin API
 
 ```avin
-import sift
+import dev.avinlang.sift
 
 main()
   val source = "z: 0x10 a: 12.500d"

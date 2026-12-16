@@ -1,8 +1,8 @@
 module tests
 
-import sift
-import sift.Value
-import sift.Field
+import dev.avinlang.sift
+import dev.avinlang.sift.Value
+import dev.avinlang.sift.Field
 
 @test("int column checks its lexical type, nullability and round trip")
 columnint()

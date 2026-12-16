@@ -1,4 +1,4 @@
-module sift
+module dev.avinlang.sift
 
 // Compare raw text, so quoting never changes key order. The kind prefix keeps
 // distinct scalar types apart even if their payloads have the same spelling.

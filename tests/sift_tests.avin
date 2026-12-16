@@ -1,6 +1,6 @@
 module tests
 
-import sift
+import dev.avinlang.sift
 
 @test("mixed stream")
 mixed()
@@ -8,11 +8,11 @@ mixed()
   if rows is Err(e) then fail(e)
   assertEq(rows.toOption.get.length, 2)
 
-import sift.SiftEncoder
-import sift.SiftDecoder
-import sift.SiftKey
-import sift.Value
-import sift.Field
+import dev.avinlang.sift.SiftEncoder
+import dev.avinlang.sift.SiftDecoder
+import dev.avinlang.sift.SiftKey
+import dev.avinlang.sift.Value
+import dev.avinlang.sift.Field
 
 data Action derives Eq, SiftEncoder, SiftDecoder
   Login(id: long)

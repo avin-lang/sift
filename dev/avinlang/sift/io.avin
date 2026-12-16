@@ -1,4 +1,4 @@
-module sift
+module dev.avinlang.sift
 
 import avin.io.Reader
 import avin.io.ByteWriter

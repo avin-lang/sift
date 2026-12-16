@@ -1,7 +1,7 @@
 module tests
 
-import sift
-import sift.{Value, SiftEncoder, SiftDecoder}
+import dev.avinlang.sift
+import dev.avinlang.sift.{Value, SiftEncoder, SiftDecoder}
 import avin.time.{Time, DateTime, Period, Zoned}
 import avin.uuid.Uuid
 
@@ -268,7 +268,7 @@ validated()
   assertEq(must(c.decode(must(c.encode(Positive(7))))).n, 7)
   assert(c.decode("value: 0") == Err("nonpositive"))
 
-import sift.{SiftKey, SiftTag, SiftOmit}
+import dev.avinlang.sift.{SiftKey, SiftTag, SiftOmit}
 
 @SiftTag("kind")
 data Command derives SiftEncoder, SiftDecoder

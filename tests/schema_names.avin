@@ -1,7 +1,7 @@
 module tests
 
-import sift
-import sift.Field
+import dev.avinlang.sift
+import dev.avinlang.sift.Field
 
 @test("writer emits a standalone equals sign only for named declarations")
 schemaSpelling()

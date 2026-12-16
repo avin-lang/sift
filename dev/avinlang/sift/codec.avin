@@ -1,4 +1,4 @@
-module sift
+module dev.avinlang.sift
 
 import avin.time.Date
 import avin.time.Duration

@@ -1,7 +1,7 @@
 module tests
 
-import sift
-import sift.{SiftEncoder, SiftDecoder, Value}
+import dev.avinlang.sift
+import dev.avinlang.sift.{SiftEncoder, SiftDecoder, Value}
 import avin.time.{Date, Instant, Duration, Time, DateTime, Zoned, Period}
 import avin.uuid.Uuid
 

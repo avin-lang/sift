@@ -2,8 +2,8 @@ module tests
 
 // Every example in README.md and grammar.md, as written there.
 
-import sift
-import sift.{Value, SiftEncoder, SiftDecoder}
+import dev.avinlang.sift
+import dev.avinlang.sift.{Value, SiftEncoder, SiftDecoder}
 import avin.time
 
 private rowsOf(text: string) -> Vector[Value] = must(sift.parse(text))

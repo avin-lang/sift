@@ -1,7 +1,7 @@
 module tests
 
-import sift
-import sift.Field
+import dev.avinlang.sift
+import dev.avinlang.sift.Field
 
 @test("first row is both data and an ordered number and string schema")
 implicitRows()

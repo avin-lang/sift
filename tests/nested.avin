@@ -1,7 +1,7 @@
 module tests
 
-import sift
-import sift.{SiftEncoder, SiftDecoder, SiftKey, SiftTag, Value}
+import dev.avinlang.sift
+import dev.avinlang.sift.{SiftEncoder, SiftDecoder, SiftKey, SiftTag, Value}
 
 type Nested = Vector[Map[string, List[Option[Result[Either[int, string], string]]]]]
 
@@ -87,7 +87,7 @@ mapCollisions()
   assert(!c.decode("value: !entries [[1 one] [!bigint \"01\" two]]").isOk)
   assert(!c.decode("value: !entries [[1 one] [1 two]]").isOk)
 
-import sift.SiftOmit
+import dev.avinlang.sift.SiftOmit
 
 data Cached(
     @SiftKey("name") current: string,

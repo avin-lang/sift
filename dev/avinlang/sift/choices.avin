@@ -1,4 +1,4 @@
-module sift
+module dev.avinlang.sift
 
 impl[A: SiftEncoder, B: SiftEncoder] SiftEncoder for Either[A, B]
   toSift() -> Value = self match

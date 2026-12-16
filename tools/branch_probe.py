@@ -32,12 +32,12 @@ def instrument(source, probes):
 
 def run(work):
     shutil.copy(ROOT / "avin.hocon", work)
-    library = work / "sift"
-    library.mkdir()
+    library = work / "dev" / "avinlang" / "sift"
+    library.mkdir(parents=True)
     probes = []
-    for path in sorted((ROOT / "sift").glob("*.avin")):
+    for path in sorted((ROOT / "dev" / "avinlang" / "sift").glob("*.avin")):
         (library / path.name).write_text(instrument(path, probes))
-    (library / "probe.avin").write_text(f"""module sift
+    (library / "probe.avin").write_text(f"""module dev.avinlang.sift
 
 private val hits = Array.fill({len(probes) * 2}, false)
 private recordBranch(id: int, condition: bool) -> bool
@@ -62,7 +62,7 @@ reportBranches()
         calls.extend(f"  checks.{name}()\n" for name in names)
         (checks / path.name).write_text(re.sub(r"^@test[^\n]*\n", "", text, flags=re.M))
     (work / "main.avin").write_text(
-        "import checks\nimport sift\n\nmain()\n" + "".join(calls) + "  sift.reportBranches()\n"
+        "import checks\nimport dev.avinlang.sift\n\nmain()\n" + "".join(calls) + "  sift.reportBranches()\n"
     )
     env = dict(os.environ)
     env.setdefault("AVIN_CACHE", str(ROOT / ".avin" / "cache"))

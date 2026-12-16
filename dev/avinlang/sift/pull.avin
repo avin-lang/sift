@@ -1,4 +1,4 @@
-module sift
+module dev.avinlang.sift
 
 // The containers a `SiftPull` can stand inside.
 private val KeyedRecord = 0 // the fields of a keyed record, ending where the record ends

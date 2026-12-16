@@ -1,7 +1,7 @@
 module tests
 
-import sift
-import sift.{Field, Value}
+import dev.avinlang.sift
+import dev.avinlang.sift.{Field, Value}
 
 private golden(source: string, expected: string)
   val actual = must(sift.canonicalize(source))

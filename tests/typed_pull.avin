@@ -1,7 +1,7 @@
 module tests
 
-import sift
-import sift.{Value, SiftEncoder, SiftDecoder}
+import dev.avinlang.sift
+import dev.avinlang.sift.{Value, SiftEncoder, SiftDecoder}
 
 // Typed decoding reads each record straight from the text through a pull reader. These tests hold it
 // to the generic parser: the same records, the same limits and the same text errors.

@@ -1,7 +1,7 @@
 module tests
 
-import sift
-import sift.Value
+import dev.avinlang.sift
+import dev.avinlang.sift.Value
 import avin.io
 import avin.io.IoError
 

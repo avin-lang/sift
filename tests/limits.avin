@@ -1,7 +1,7 @@
 module tests
 
-import sift
-import sift.{Field, Value}
+import dev.avinlang.sift
+import dev.avinlang.sift.{Field, Value}
 
 @test("empty and directive-only byte streams reach EOF without a phantom row")
 emptyInput()

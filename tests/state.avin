@@ -1,7 +1,7 @@
 module tests
 
-import sift
-import sift.{Value, Field}
+import dev.avinlang.sift
+import dev.avinlang.sift.{Value, Field}
 
 private row(s: string) -> Value = must(sift.parse(s))(0)
 

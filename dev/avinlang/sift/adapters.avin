@@ -1,4 +1,4 @@
-module sift
+module dev.avinlang.sift
 
 // Value codecs compose a representation for a type no impl can give one, such as a union, or a
 // validated form of a type that has one. Explicit envelopes preserve the distinction between a

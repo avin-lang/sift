@@ -12,11 +12,11 @@ import avin.time.Duration
 import avin.time.Instant
 import avin.io
 import avin.io.IoError
-import sift
-import sift.Value
-import sift.Field
-import sift.SiftEncoder
-import sift.SiftDecoder
+import dev.avinlang.sift
+import dev.avinlang.sift.Value
+import dev.avinlang.sift.Field
+import dev.avinlang.sift.SiftEncoder
+import dev.avinlang.sift.SiftDecoder
 import dev.avinlang.json
 import dev.avinlang.json.Json
 import dev.avinlang.json.JsonEncoder

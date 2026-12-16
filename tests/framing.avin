@@ -1,7 +1,7 @@
 module tests
 
-import sift
-import sift.{Value, Field}
+import dev.avinlang.sift
+import dev.avinlang.sift.{Value, Field}
 import avin.io
 
 // A source that fails inside a record and then offers a syntactically valid suffix.

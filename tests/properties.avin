@@ -1,7 +1,7 @@
 module tests
 
-import sift
-import sift.Value
+import dev.avinlang.sift
+import dev.avinlang.sift.Value
 
 // Reproducible across machines. Wrapping is intentional in this generator.
 private class Samples(var state: long)

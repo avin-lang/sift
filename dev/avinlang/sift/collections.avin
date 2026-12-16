@@ -1,4 +1,4 @@
-module sift
+module dev.avinlang.sift
 
 private itemsOf[A: SiftEncoder](items: Iterable[A]) -> Value =
   SeqValue(items.iterator().map(a -> a.toSift()).toVector)

@@ -1,4 +1,4 @@
-module sift
+module dev.avinlang.sift
 
 data Field(name: string, kind: string = "", nullable: bool = false, fallback: Option[Value] = None) derives Eq
 

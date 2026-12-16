@@ -168,14 +168,22 @@ Named layouts require at least one field. Duplicate definitions, fields and equa
 
 # The Avin library
 
-Built and tested with Avin 0.0.65 using the standard library. Run the tests as described under [Testing](#testing). A sibling application can add `sift { path = "../sift" }` inside the dependencies block of its avin.hocon.
+Requires Avin 0.0.65 or later and nothing beyond its standard library. Run the tests as described under [Testing](#testing). Add the package to a project and import it:
+
+```text
+avin add github.com/avin-lang/sift
+```
+
+```avin
+import dev.avinlang.sift
+```
 
 ## Typed records
 
 ```avin
-import sift
-import sift.SiftEncoder
-import sift.SiftDecoder
+import dev.avinlang.sift
+import dev.avinlang.sift.SiftEncoder
+import dev.avinlang.sift.SiftDecoder
 
 data User(id: int, name: string, roles: Vector[string], email: Option[string]) derives SiftEncoder, SiftDecoder
 
@@ -249,3 +257,7 @@ Inspect `reader.running` and `reader.schema` after each record. Use `sift.write(
 Run `avin test -O0` and `avin test -O2` for the full suite. [tests/examples.avin](tests/examples.avin) checks every example in this README and in grammar.md. The generated cases use fixed seeds so a failing case can be reproduced. Stream tests cover byte splits, partial reads, invalid encodings, limits and failed writes.
 
 For a narrower diagnostic, run `python3 tools/branch_probe.py`. It instruments a disposable copy of the library, calls each test and lists unobserved true or false outcomes with source locations. It samples single-line statement conditions without pattern bindings. It does not measure match arms, individual short-circuit operands, inline expressions or overall statement coverage. Run the regular suite as well.
+
+## License
+
+ISC. See [LICENSE](LICENSE).
