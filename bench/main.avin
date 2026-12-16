@@ -1,0 +1,425 @@
+// SIFT against JSON Lines: encoded size (plain and gzip) and write/read throughput for three
+// generated datasets, through dynamic value trees and through derived typed codecs.
+//
+//   avin run -O2 . -- [quick]
+//
+// Every dataset comes from a fixed seed, so every run measures the same bytes.
+import avin.compress
+import avin.random.Random
+import avin.time
+import avin.time.Date
+import avin.time.Duration
+import avin.time.Instant
+import avin.io
+import avin.io.IoError
+import sift
+import sift.Value
+import sift.Field
+import sift.SiftEncoder
+import sift.SiftDecoder
+import dev.avinlang.json
+import dev.avinlang.json.Json
+import dev.avinlang.json.JsonEncoder
+import dev.avinlang.json.JsonDecoder
+
+// ---------------------------------------------------------------------------------------------
+// Typed records. Times are carried as long microseconds and dates as epoch days, the one spelling
+// both derived codecs share; the dynamic trees use SIFT's native date, timestamp and duration.
+
+data Row(
+    id: long,
+    name: string,
+    email: Option[string],
+    active: bool,
+    score: int,
+    signup: int,
+    lastSeen: long,
+    city: string
+) derives Eq, JsonEncoder, JsonDecoder, SiftEncoder, SiftDecoder
+
+data Account(id: long, name: string, plan: string) derives Eq, JsonEncoder, JsonDecoder, SiftEncoder, SiftDecoder
+
+data Item(sku: string, qty: int, price: real) derives Eq, JsonEncoder, JsonDecoder, SiftEncoder, SiftDecoder
+
+data Geo(lat: real, lon: real, country: string) derives Eq, JsonEncoder, JsonDecoder, SiftEncoder, SiftDecoder
+
+data Event(
+    id: long,
+    kind: string,
+    account: Account,
+    tags: Vector[string],
+    items: Vector[Item],
+    ref: Option[string],
+    parent: Option[long],
+    geo: Option[Geo],
+    at: long
+) derives Eq, JsonEncoder, JsonDecoder, SiftEncoder, SiftDecoder
+
+data Log(
+    ts: long,
+    level: string,
+    service: string,
+    durationUs: long,
+    status: int,
+    msg: string,
+    path: string
+) derives Eq, JsonEncoder, JsonDecoder, SiftEncoder, SiftDecoder
+
+// ---------------------------------------------------------------------------------------------
+// Generators.
+
+val firstNames: Vector[string] = ["Ada", "Sam", "Lee", "Zoë", "Mia", "Omar", "Ivan", "Chen", "Ana", "Kofi", "Priya", "Jon"]
+val lastNames: Vector[string] = ["Lovelace", "Smith", "Okafor", "Müller", "García", "Tanaka", "Nguyen", "Brown", "Kowalski", "Rossi"]
+val cities: Vector[string] = ["Lisbon", "Austin", "Kyoto", "Lagos", "Toronto", "Berlin", "São Paulo", "Mumbai", "Oslo", "Perth"]
+val kinds: Vector[string] = ["click", "view", "purchase", "signup", "logout", "refund"]
+val plans: Vector[string] = ["free", "pro", "team", "enterprise"]
+val tagWords: Vector[string] = ["mobile", "web", "beta", "eu", "us", "promo", "returning", "new", "ios", "android"]
+val levels: Vector[string] = ["INFO", "INFO", "INFO", "DEBUG", "WARN", "ERROR"]
+val services: Vector[string] = ["api", "auth", "billing", "search", "worker"]
+val paths: Vector[string] = ["/v1/users", "/v1/orders", "/v1/search", "/healthz", "/v2/items/42", "/login"]
+val words: Vector[string] = [
+  "request", "served", "user", "timeout", "retry", "cache", "miss", "hit", "token", "expired", "upstream",
+  "connection", "reset", "query", "slow", "ok", "failed", "payload", "größe", "naïve", "café", "雪", "データ", "🚀"
+]
+
+// 2024-01-01T00:00:00Z in microseconds since the epoch, and as an epoch day.
+val baseMicros: long = 1704067200000000
+val baseDay: int = 19723
+
+pick(r: Random, xs: Vector[string]) -> string = xs(r.nextInt(xs.length))
+
+makeRows(n: int) -> Vector[Row]
+  val r = Random(42)
+  val out = Buffer[Row]()
+  var i = 0
+  while i < n
+    val first = pick(r, firstNames)
+    val last = pick(r, lastNames)
+    val email = if r.nextInt(4) == 0 then None else Some(s"${first.toLower}.${last.toLower}$i@example.com")
+    out.addOne(Row(
+      long(i + 1), s"$first $last", email, r.nextBoolean(), r.nextInt(100000), baseDay + r.nextInt(1500),
+      baseMicros + r.nextLong(31536000000000), pick(r, cities)))
+    i += 1
+  out.toVector
+
+price(r: Random) -> real = real(r.nextInt(100000)) / 100.0
+
+makeEvents(n: int) -> Vector[Event]
+  val r = Random(7)
+  val out = Buffer[Event]()
+  var i = 0
+  while i < n
+    val tags = Buffer[string]()
+    for _ in 0 ..< r.nextInt(4) do tags.addOne(pick(r, tagWords))
+    val items = Buffer[Item]()
+    for _ in 0 ..< r.nextInt(5) do items.addOne(Item(s"SKU-${r.nextInt(9000) + 1000}", r.nextInt(9) + 1, price(r)))
+    val ref = if r.nextInt(5) == 0 then Some(s"campaign-${r.nextInt(50)}") else None
+    val parent = if r.nextInt(3) == 0 then Some(long(r.nextInt(i + 1))) else None
+    var geo: Option[Geo] = None
+    if r.nextInt(4) == 0
+      geo = Some(Geo(real(r.nextInt(180000) - 90000) / 1000.0, real(r.nextInt(360000) - 180000) / 1000.0, pick(r, cities)))
+    out.addOne(Event(
+      long(i + 1), pick(r, kinds), Account(long(r.nextInt(5000)), pick(r, firstNames), pick(r, plans)),
+      tags.toVector, items.toVector, ref, parent, geo, baseMicros + r.nextLong(31536000000000)))
+    i += 1
+  out.toVector
+
+message(r: Random) -> string
+  val parts = Buffer[string]()
+  for _ in 0 ..< r.nextInt(8) + 3 do parts.addOne(pick(r, words))
+  r.nextInt(6) match
+    0 -> parts.addOne("\"quoted\"")
+    1 -> parts.addOne("C:\\temp\\x")
+    2 -> parts.addOne("key=value\tnext")
+    3 -> parts.addOne("note: colon")
+    _ -> ()
+  parts.mkString(" ")
+
+makeLogs(n: int) -> Vector[Log]
+  val r = Random(1979)
+  val out = Buffer[Log]()
+  var ts = baseMicros
+  var i = 0
+  while i < n
+    ts += r.nextLong(2000000)
+    val status = [200, 200, 200, 201, 204, 301, 404, 500](r.nextInt(8))
+    out.addOne(Log(ts, pick(r, levels), pick(r, services), r.nextLong(5000000), status, message(r), pick(r, paths)))
+    i += 1
+  out.toVector
+
+// ---------------------------------------------------------------------------------------------
+// Dynamic trees for each record: SIFT with native date/timestamp/duration values, JSON with the
+// ISO text a JSON producer writes for them.
+
+key(k: string, v: Value) -> (Value, Value) = (sift.Text(k), v)
+
+opt(o: Option[string]) -> Value = o match
+  Some(s) -> sift.Text(s)
+  None -> sift.Null
+
+jopt(o: Option[string]) -> Json = o match
+  Some(s) -> Json.str(s)
+  None -> json.Null
+
+stamp(us: long) -> string = s"${Instant(us)}"
+
+siftRow(x: Row) -> Value = sift.Obj([
+  key("id", sift.Integer(x.id)), key("name", sift.Text(x.name)), key("email", opt(x.email)),
+  key("active", sift.Bool(x.active)), key("score", sift.Integer(long(x.score))), key("signup", sift.Day(Date(x.signup))),
+  key("lastSeen", sift.Timestamp(Instant(x.lastSeen))), key("city", sift.Text(x.city))
+])
+
+jsonRow(x: Row) -> Json = Json.obj(
+  ("id", Json.num(x.id)), ("name", Json.str(x.name)), ("email", jopt(x.email)), ("active", json.Bool(x.active)),
+  ("score", Json.num(x.score)), ("signup", Json.str(s"${Date(x.signup)}")), ("lastSeen", Json.str(stamp(x.lastSeen))),
+  ("city", Json.str(x.city)))
+
+siftEvent(e: Event) -> Value
+  val m = Buffer[(Value, Value)]()
+  m.addOne(key("id", sift.Integer(e.id)))
+  m.addOne(key("kind", sift.Text(e.kind)))
+  m.addOne(key("account", sift.Obj([
+    key("id", sift.Integer(e.account.id)), key("name", sift.Text(e.account.name)), key("plan", sift.Text(e.account.plan))
+  ])))
+  m.addOne(key("tags", sift.SeqValue(e.tags.map(t -> sift.Text(t)))))
+  m.addOne(key("items", sift.SeqValue(e.items.map(it -> sift.Obj([
+    key("sku", sift.Text(it.sku)), key("qty", sift.Integer(long(it.qty))), key("price", sift.Float(it.price))
+  ])))))
+  if e.ref is Some(s) then m.addOne(key("ref", sift.Text(s)))
+  if e.parent is Some(p) then m.addOne(key("parent", sift.Integer(p)))
+  if e.geo is Some(g)
+    m.addOne(key("geo", sift.Obj([
+      key("lat", sift.Float(g.lat)), key("lon", sift.Float(g.lon)), key("country", sift.Text(g.country))
+    ])))
+  m.addOne(key("at", sift.Timestamp(Instant(e.at))))
+  sift.Obj(m.toVector)
+
+jsonEvent(e: Event) -> Json
+  val m = Buffer[(string, Json)]()
+  m.addOne(("id", Json.num(e.id)))
+  m.addOne(("kind", Json.str(e.kind)))
+  m.addOne(("account", Json.obj(
+    ("id", Json.num(e.account.id)), ("name", Json.str(e.account.name)), ("plan", Json.str(e.account.plan)))))
+  m.addOne(("tags", json.Arr(e.tags.map(t -> Json.str(t)))))
+  m.addOne(("items", json.Arr(e.items.map(it -> Json.obj(
+    ("sku", Json.str(it.sku)), ("qty", Json.num(it.qty)), ("price", Json.num(it.price)))))))
+  if e.ref is Some(s) then m.addOne(("ref", Json.str(s)))
+  if e.parent is Some(p) then m.addOne(("parent", Json.num(p)))
+  if e.geo is Some(g)
+    m.addOne(("geo", Json.obj(("lat", Json.num(g.lat)), ("lon", Json.num(g.lon)), ("country", Json.str(g.country)))))
+  m.addOne(("at", Json.str(stamp(e.at))))
+  json.Obj(m.toVector)
+
+siftLog(x: Log) -> Value = sift.Obj([
+  key("ts", sift.Timestamp(Instant(x.ts))), key("level", sift.Text(x.level)), key("service", sift.Text(x.service)),
+  key("duration", sift.Span(Duration(x.durationUs))), key("status", sift.Integer(long(x.status))),
+  key("msg", sift.Text(x.msg)), key("path", sift.Text(x.path))
+])
+
+jsonLog(x: Log) -> Json = Json.obj(
+  ("ts", Json.str(stamp(x.ts))), ("level", Json.str(x.level)), ("service", Json.str(x.service)),
+  ("duration_us", Json.num(x.durationUs)), ("status", Json.num(x.status)), ("msg", Json.str(x.msg)),
+  ("path", Json.str(x.path)))
+
+// Explicit schemas: the strict positional layout for each dataset.
+nullable(name: string, kind: string) -> Field = Field(name, kind, true, Some(sift.Null))
+
+val rowSchema: Vector[Field] = [
+  Field("id", "int"), Field("name", "string"), Field("email", "string", true), Field("active", "bool"),
+  Field("score", "int"), Field("signup", "date"), Field("lastSeen", "timestamp"), Field("city", "string")
+]
+
+val eventSchema: Vector[Field] = [
+  Field("id", "int"), Field("kind", "string"), Field("account", "map"), Field("tags", "array"), Field("items", "array"),
+  nullable("ref", "string"), nullable("parent", "int"), nullable("geo", "map"), Field("at", "timestamp")
+]
+
+val logSchema: Vector[Field] = [
+  Field("ts", "timestamp"), Field("level", "string"), Field("service", "string"), Field("duration", "duration"),
+  Field("status", "int"), Field("msg", "string"), Field("path", "string")
+]
+
+// ---------------------------------------------------------------------------------------------
+// Encoders and decoders under test. Each returns a value derived from its whole output so that
+// nothing can be skipped.
+
+must[A](r: Result[A, string], what: string) -> A = r match
+  Ok(a) -> a
+  Err(e) -> fail(s"$what: $e")
+
+writeJsonl(rows: Vector[Json]) -> string
+  val out = Buffer[string]()
+  for j in rows
+    out.addOne(j.render)
+    out.addOne("\n")
+  out.mkString("")
+
+readJsonl(text: string) -> Vector[Json]
+  val out = Buffer[Json]()
+  for line in text.split("\n")
+    if line != ""
+      out.addOne(json.parse(line) match
+        Ok(j) -> j
+        Err(e) -> fail(s"json parse: $e"))
+  out.toVector
+
+writeSchema(rows: Vector[Value], fields: Vector[Field]) -> string
+  val w = sift.SiftWriter()
+  val out = Buffer[string]()
+  out.addOne(must(w.define(fields), "define"))
+  for v in rows do out.addOne(must(w.write(v), "schema write"))
+  out.mkString("")
+
+encodeJsonTyped[A: JsonEncoder](xs: Vector[A]) -> string
+  val out = Buffer[string]()
+  for x in xs
+    out.addOne(json.encode(x, omitNone = true))
+    out.addOne("\n")
+  out.mkString("")
+
+decodeJsonTyped[A: JsonDecoder](text: string) -> Vector[A]
+  val out = Buffer[A]()
+  for line in text.split("\n")
+    if line != ""
+      out.addOne(json.decode[A](line) match
+        Ok(a) -> a
+        Err(e) -> fail(s"json decode: $e"))
+  out.toVector
+
+encodeSiftTyped[A: SiftEncoder](xs: Vector[A], running: bool) -> string =
+  must(sift.write(xs.map(x -> x.toSift()), running = running), "sift typed write")
+
+decodeSiftTyped[A: SiftDecoder](text: string) -> Vector[A] =
+  must(sift.parse(text), "sift typed parse").map(v -> must(A.fromSift(v), "sift typed decode"))
+
+dropNulls(v: Value) -> Value = v match
+  sift.Obj(pairs) -> sift.Obj(pairs.filter(p -> p.1 != sift.Null))
+  _ -> v
+
+// A Reader over bytes in hand, for the pull reader.
+class BytesInput(val bytes: Array[byte]): io.Reader
+  private var offset = 0
+  override read(max: int) -> Result[Array[byte], IoError]
+    val start = offset
+    offset = if bytes.length - start > max then start + max else bytes.length
+    Ok(bytes.slice(start, offset))
+
+streamSift(bytes: Array[byte]) -> int
+  val input = sift.SiftInput(BytesInput(bytes))
+  var n = 0
+  while must(input.next(), "sift stream") is Some(_) do n += 1
+  n
+
+// ---------------------------------------------------------------------------------------------
+// Timing.
+
+data Stats(median: long, min: long, max: long)
+
+measure(reps: int, f: () -> long) -> Stats
+  var sink = f()
+  val times = Buffer[long]()
+  for _ in 0 ..< reps
+    val start = time.monotonic()
+    sink += f()
+    times.addOne((time.monotonic() - start).micros)
+  if sink == -1 then println("unreachable")
+  val sorted = times.toVector.sorted
+  Stats(sorted(sorted.length / 2), sorted(0), sorted(sorted.length - 1))
+
+data Config(reps: int, rows: int, events: int, logs: int)
+
+line(dataset: string, op: string, format: string, bytes: long, records: int, s: Stats)
+  val secs = real(s.median) / 1000000.0
+  val mbs = real(bytes) / 1048576.0 / secs
+  val krec = real(records) / 1000.0 / secs
+  val spread = if s.median == 0 then 0.0 else real(s.max - s.min) * 100.0 / real(s.median)
+  println(f"${dataset}%-7s ${op}%-14s ${format}%-15s ${real(s.median) / 1000.0}%9.1f ${spread}%6.1f ${mbs}%8.1f ${krec}%9.1f")
+
+sizeLine(dataset: string, format: string, text: string, baseline: long)
+  val bytes = text.utf8
+  val gz = compress.gzip(bytes)
+  val ratio = real(bytes.length) / real(baseline)
+  println(f"${dataset}%-7s ${format}%-15s ${bytes.length}%11d ${ratio}%6.3f ${gz.length}%10d")
+
+runDataset[A: JsonEncoder & JsonDecoder & SiftEncoder & SiftDecoder & Eq](
+    cfg: Config,
+    name: string,
+    recs: Vector[A],
+    toSift: (A) -> Value,
+    toJson: (A) -> Json,
+    fields: Vector[Field],
+    timings: Buffer[() -> unit]
+)
+  val n = recs.length
+  val sv = recs.map(toSift)
+  val jv = recs.map(toJson)
+  val jsonl = writeJsonl(jv)
+  val selfText = must(sift.write(sv), "sift write")
+  val running = must(sift.write(sv, running = true), "sift running write")
+  val schema = writeSchema(sv, fields)
+  val jsonTyped = encodeJsonTyped(recs)
+  val selfTyped = encodeSiftTyped(recs, false)
+  val runTyped = encodeSiftTyped(recs, true)
+
+  // Every encoding reads back to what was written before anything is timed.
+  assert(readJsonl(jsonl) == jv, s"$name: jsonl round trip")
+  assert(must(sift.parse(selfText), "parse") == sv, s"$name: sift self-describing round trip")
+  assert(must(sift.parse(running), "parse") == sv, s"$name: sift running round trip")
+  // A schema fills an absent optional field with its default null, so compare without nulls.
+  assert(must(sift.parse(schema), "parse").map(dropNulls) == sv.map(dropNulls), s"$name: sift schema round trip")
+  assert(streamSift(running.utf8) == n, s"$name: sift stream count")
+  assert(decodeJsonTyped[A](jsonTyped) == recs, s"$name: json typed round trip")
+  assert(decodeSiftTyped[A](selfTyped) == recs, s"$name: sift typed round trip")
+  assert(decodeSiftTyped[A](runTyped) == recs, s"$name: sift typed running round trip")
+
+  val base = long(jsonl.utf8.length)
+  sizeLine(name, "jsonl", jsonl, base)
+  sizeLine(name, "sift-self", selfText, base)
+  sizeLine(name, "sift-running", running, base)
+  sizeLine(name, "sift-schema", schema, base)
+  sizeLine(name, "jsonl-typed", jsonTyped, base)
+  sizeLine(name, "sift-typed-self", selfTyped, base)
+  sizeLine(name, "sift-typed-run", runTyped, base)
+
+  val r = cfg.reps
+  val jb = long(jsonl.utf8.length)
+  val sb = long(selfText.utf8.length)
+  val rb = long(running.utf8.length)
+  val cb = long(schema.utf8.length)
+  val runBytes = running.utf8
+  val tjb = long(jsonTyped.utf8.length)
+  val tsb = long(selfTyped.utf8.length)
+  val trb = long(runTyped.utf8.length)
+  timings.addOne(() ->
+    line(name, "write-dynamic", "jsonl", jb, n, measure(r, () -> long(writeJsonl(jv).byteLength)))
+    line(name, "write-dynamic", "sift-self", sb, n, measure(r, () -> long(must(sift.write(sv), "w").byteLength)))
+    line(name, "write-dynamic", "sift-running", rb, n,
+      measure(r, () -> long(must(sift.write(sv, running = true), "w").byteLength)))
+    line(name, "write-dynamic", "sift-schema", cb, n, measure(r, () -> long(writeSchema(sv, fields).byteLength)))
+    line(name, "read-dynamic", "jsonl", jb, n, measure(r, () -> long(readJsonl(jsonl).length)))
+    line(name, "read-dynamic", "sift-self", sb, n, measure(r, () -> long(must(sift.parse(selfText), "p").length)))
+    line(name, "read-dynamic", "sift-running", rb, n, measure(r, () -> long(must(sift.parse(running), "p").length)))
+    line(name, "read-dynamic", "sift-schema", cb, n, measure(r, () -> long(must(sift.parse(schema), "p").length)))
+    line(name, "read-dynamic", "sift-run-stream", rb, n, measure(r, () -> long(streamSift(runBytes))))
+    line(name, "write-typed", "jsonl", tjb, n, measure(r, () -> long(encodeJsonTyped(recs).byteLength)))
+    line(name, "write-typed", "sift-self", tsb, n, measure(r, () -> long(encodeSiftTyped(recs, false).byteLength)))
+    line(name, "write-typed", "sift-running", trb, n, measure(r, () -> long(encodeSiftTyped(recs, true).byteLength)))
+    line(name, "read-typed", "jsonl", tjb, n, measure(r, () -> long(decodeJsonTyped[A](jsonTyped).length)))
+    line(name, "read-typed", "sift-self", tsb, n, measure(r, () -> long(decodeSiftTyped[A](selfTyped).length)))
+    line(name, "read-typed", "sift-running", trb, n, measure(r, () -> long(decodeSiftTyped[A](runTyped).length)))
+  )
+
+main(args: Vector[string]) -> int
+  val quick = args.contains("quick")
+  val cfg = if quick then Config(3, 5000, 2000, 3000) else Config(5, 100000, 20000, 50000)
+  println(s"SIFT vs JSON Lines; ${cfg.reps} timed repetitions after one warm-up; rows=${cfg.rows} events=${cfg.events} logs=${cfg.logs}")
+  println("")
+  println(f"${"dataset"}%-7s ${"format"}%-15s ${"bytes"}%11s ${"/jsonl"}%6s ${"gzip"}%10s")
+  val timings = Buffer[() -> unit]()
+  runDataset(cfg, "rows", makeRows(cfg.rows), siftRow, jsonRow, rowSchema, timings)
+  runDataset(cfg, "events", makeEvents(cfg.events), siftEvent, jsonEvent, eventSchema, timings)
+  runDataset(cfg, "logs", makeLogs(cfg.logs), siftLog, jsonLog, logSchema, timings)
+  println("")
+  println(f"${"dataset"}%-7s ${"op"}%-14s ${"format"}%-15s ${"median ms"}%9s ${"sprd%"}%6s ${"MB/s"}%8s ${"krec/s"}%9s")
+  for t in timings do t()
+  0
