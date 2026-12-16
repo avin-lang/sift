@@ -1,9 +1,8 @@
 module sift
 
-import avin.Integer as Signed
-
-// Value codecs can be composed even for types Avin does not allow in an impl.
-// Explicit envelopes preserve the distinction between a record and a single value.
+// Value codecs compose a representation for a type no impl can give one, such as a union, or a
+// validated form of a type that has one. Explicit envelopes preserve the distinction between a
+// record and a single value.
 class Codec[A](val pack: (A) -> Value, val unpack: (Value) -> Result[A, string])
   encode(a: A, canonical: bool = false) -> Result[string, string] = SiftWriter(canonical = canonical).write(
     Obj([(Text("value"), pack(a))])
@@ -28,14 +27,4 @@ class Codec[A](val pack: (A) -> Value, val unpack: (Value) -> Result[A, string])
       return Ok(out.toVector)
     Err("expected array")
 
-codec[A: SiftEncoder & SiftDecoder]() -> Codec[A] = Codec[A](x -> x.toSift(), v -> A.fromSift(v))
-
-integerCodec[N: Signed]() -> Codec[N] = Codec[N](x -> signed(x), v -> asSigned[N](v))
-
-pairCodec[A, B](a: Codec[A], b: Codec[B]) -> Codec[(A, B)] =
-  Codec[(A, B)](p -> SeqValue([a.pack(p.0), b.pack(p.1)]), v -> readPair(v, a, b))
-
-private readPair[A, B](v: Value, a: Codec[A], b: Codec[B]) -> Result[(A, B), string]
-  if v is SeqValue(xs)
-    if xs.length == 2 then return Ok((a.unpack(xs(0))?, b.unpack(xs(1))?))
-  Err("expected pair")
+codec[A: SiftEncoder & SiftDecoder]() -> Codec[A] = Codec[A](x -> x.toSift(), v -> fromValue[A](v))

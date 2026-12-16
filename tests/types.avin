@@ -31,11 +31,12 @@ choices()
   assert(!sift.decode[Envelope[Either[int, int]]]("item: !ok 1").isOk)
   assert(!sift.decode[Envelope[Result[int, int]]]("item: !err true").isOk)
 
-@test("tuple adapters require exactly the expected arity and types")
+@test("tuples require exactly the expected arity and types")
 pairs()
-  assert(must(sift.asPair[int, string](sift.pair((7, "a")))) == (7, "a"))
-  assert(!sift.asPair[int, int](sift.pair((7, "a"))).isOk)
-  assert(!sift.asPair[int, int](sift.SeqValue([])).isOk)
+  assert(must(sift.fromValue[(int, string)]((7, "a").toSift())) == (7, "a"))
+  assertEq((7, "a").toSift(), sift.SeqValue([sift.Integer(7), sift.Text("a")]))
+  assert(!sift.fromValue[(int, int)]((7, "a").toSift()).isOk)
+  assert(!sift.fromValue[(int, int)](sift.SeqValue([])).isOk)
 
 @test("generic and binary arrays keep different representations")
 arrays()
@@ -54,11 +55,11 @@ bigInts()
   for bad in ["1.0", "!bigint 1", "!bigint \"0.5\"", "!bigint \"\""]
     assert(!sift.decode[Envelope[BigInt]]("item: " + bad).isOk)
 
-@test("arbitrary signed widths use explicit conversion")
+@test("arbitrary integer widths have codecs of their own")
 oddWidths()
-  assert(must(sift.asSigned[i257](sift.signed(i257.MinValue))) == i257.MinValue)
-  assert(must(sift.asSigned[i5](sift.Integer(-16))) == i5.MinValue)
-  assert(!sift.asSigned[i5](sift.Integer(16)).isOk)
+  assert(must(sift.fromValue[i257](i257.MinValue.toSift())) == i257.MinValue)
+  assert(must(sift.fromValue[i5](sift.Integer(-16))) == i5.MinValue)
+  assert(!sift.fromValue[i5](sift.Integer(16)).isOk)
 
 @test("typed decoding reports path, size and missing fields")
 errors()
@@ -229,9 +230,9 @@ periods()
 abstractSeq()
   verify[Seq[string]]("[b a b]")
 
-@test("composed codecs support tuples, vectors and arbitrary integer widths")
+@test("value codecs support tuples, vectors and arbitrary integer widths")
 composed()
-  val c = sift.pairCodec(sift.integerCodec[i13](), sift.codec[string]()).vector()
+  val c = sift.codec[Vector[(i13, string)]]()
   val pairs: Vector[(i13, string)] = [(i13.MinValue, "min"), (i13.MaxValue, "max")]
   assert(must(c.decode(must(c.encode(pairs)))) == pairs)
   assert(!c.decode("value: [[4096 high]]").isOk)
@@ -245,7 +246,7 @@ private packUnion(x: int | string) -> Value = x match
 
 private unpackUnion(v: Value) -> Result[int | string, string] = v match
   sift.Text(s) -> Ok(s)
-  _ -> Ok(int.fromSift(v)?)
+  _ -> Ok(sift.fromValue[int](v)?)
 
 @test("custom union adapter distinguishes numeric strings")
 unionAdapter()

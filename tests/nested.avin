@@ -78,7 +78,7 @@ extraFields()
 @test("typed decode from a manually constructed tree rejects duplicate field keys")
 treeDuplicates()
   val raw = sift.Obj([(sift.Text("item"), sift.Integer(1)), (sift.Text("item"), sift.Integer(2))])
-  assert(Envelope[int].fromSift(raw) == Err("duplicate field item"))
+  assert(sift.fromValue[Envelope[int]](raw) == Err("duplicate field item"))
 
 @test("typed key normalization must not silently discard an entry")
 mapCollisions()

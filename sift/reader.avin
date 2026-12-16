@@ -197,13 +197,16 @@ class SiftReader(val limits: Limits = Limits())
     c.skipComment()
     Ok(v)
 
-  private oversized() -> Result[Option[Value], string]
+  private oversized[R]() -> Result[Option[R], string]
     pending.clear()
     buffered = 0
     Err(s"line $line: record too large")
 
   // Feed one physical line without its LF. A directive or partial record yields None.
-  push(part: string) -> Result[Option[Value], string]
+  push(part: string) -> Result[Option[Value], string] = pushWith[Value](part, c -> nextRecord(c))
+
+  // `push`, reading a completed record with `one`, which stands where `nextRecord` would.
+  private pushWith[R](part: string, one: (Cursor) -> Result[Option[R], string]) -> Result[Option[R], string]
     if part.contains("\n") then return Err("push expects one physical line without LF")
     line += 1
     if pending.isEmpty then firstLine = line
@@ -220,7 +223,7 @@ class SiftReader(val limits: Limits = Limits())
       pending.clear()
     buffered = 0
     val c = Cursor(raw, limits, constants)
-    nextRecord(c) match
+    one(c) match
       Err(e) ->
         if !c.unfinished then return Err(located(raw, 0, firstLine, c.pos, e))
         if raw.byteLength >= limits.recordBytes then return oversized()
@@ -234,9 +237,12 @@ class SiftReader(val limits: Limits = Limits())
 
   // Reads every record of a complete text in one pass, continuing from this reader's directive and
   // layout state. A record may span lines only inside a triple-quoted string.
-  readAll(text: string) -> Result[Vector[Value], string]
+  readAll(text: string) -> Result[Vector[Value], string] = readAllWith[Value](text, c -> nextRecord(c))
+
+  // `readAll`, reading each record with `one`, which stands where `nextRecord` would.
+  private readAllWith[R](text: string, one: (Cursor) -> Result[Option[R], string]) -> Result[Vector[R], string]
     if buffered > 0 then return Err(s"line $line: unfinished multiline string")
-    val rows = Buffer[Value]()
+    val rows = Buffer[R]()
     val size = text.byteLength
     val c = Cursor(text, limits, constants)
     while c.pos < size
@@ -245,7 +251,7 @@ class SiftReader(val limits: Limits = Limits())
       val lf = text.indexOf("\n", start)
       val lineEnd = if lf < 0 then size else lf
       if limits.recordBytes < 0 || lineEnd - start > limits.recordBytes then return Err(s"line $line: record too large")
-      nextRecord(c) match
+      one(c) match
         Err(e) ->
           if c.unfinished
             if size - start > limits.recordBytes then return Err(s"line $line: record too large")

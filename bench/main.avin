@@ -290,7 +290,7 @@ encodeSiftTyped[A: SiftEncoder](xs: Vector[A], running: bool) -> string =
   must(sift.write(xs.map(x -> x.toSift()), running = running), "sift typed write")
 
 decodeSiftTyped[A: SiftDecoder](text: string) -> Vector[A] =
-  must(sift.parse(text), "sift typed parse").map(v -> must(A.fromSift(v), "sift typed decode"))
+  must(sift.decodeAll[A](text), "sift typed decode")
 
 dropNulls(v: Value) -> Value = v match
   sift.Obj(pairs) -> sift.Obj(pairs.filter(p -> p.1 != sift.Null))

@@ -1,0 +1,537 @@
+module sift
+
+// The containers a `SiftPull` can stand inside.
+private val KeyedRecord = 0 // the fields of a keyed record, ending where the record ends
+private val Braced = 1 // `{ … }`
+private val Positional = 2 // a positional row under the active layout
+private val Bracketed = 3 // `[ … ]`
+private val TreeObject = 4 // an `Obj` of a value tree
+private val TreeArray = 5 // a `SeqValue` of a value tree
+
+// Where the next value comes from.
+private val NoValue = 0 // nothing: an entry or item must be asked for first
+private val AtCursor = 1 // the text at the cursor
+private val InTree = 2 // the tree in `tree`
+private val WholeRecord = 3 // the record itself, not yet opened
+
+// How the record being read is written.
+private val KeyedMode = 0
+private val PositionalMode = 1
+
+private class Frame(val kind: int, val depth: int, val outer: string)
+  // 0 between entries or items, 1 an entry's key is next, 2 its value or an item is next.
+  var state = 0
+  var count = 0
+  var index = 0
+  var source: Value = Null
+  var key: Value = Null
+  var skipped: Option[Buffer[Value]] = None
+  // Whether a positional field's value is its declared default.
+  var fallback = false
+
+// A failed decode of a record the text spells correctly: what is wrong and the byte offset it was
+// found at.
+private data Failure(at: int, message: string)
+
+// A pull reader over one value: one record of a SIFT text, or a value tree. A decoder takes the next
+// value whole as a tree (`value`, `skip`), reads its tag (`peekTag`, `tag`), or opens it as an object
+// (`beginObject`, then `nextField` or `nextKey` for each entry) or an array (`beginArray`, then
+// `nextItem` for each item). Reading text, it enforces every limit the parser enforces, and a record
+// is decoded only where the parser would accept it, the derived decoders' repeated keys included.
+// Reading a tree, it enforces none: the tree is already in memory.
+class SiftPull private (private val c: Cursor, private var pending: int, private var tree: Value)
+  private val frames = Buffer[Frame]()
+  private var depth = 0
+  private var keyMode = false
+  private var tagged = false
+  // The record being read: how it is written, the layout it is read under, and what a keyed record
+  // or a running layout leaves behind for the next record.
+  private var mode = KeyedMode
+  private var layout = Vector.empty[Field]()
+  private var inferred = false
+  private val names = Buffer[string]()
+  private val kinds = Buffer[string]()
+  private var textKeys = true
+  private val widened = Buffer[Field]()
+  private var whole: Option[Value] = None
+
+  // Whether the next value is null.
+  isNull() -> Result[bool, string]
+    resolve()?
+    if pending == InTree then return Ok(tree == Null)
+    if pending != AtCursor || !c.at('n') then return Ok(false)
+    val start = c.pos
+    val begin = c.scanWord(keyMode)
+    val found = literal(c.src, begin, c.pos) is Ok(Null)
+    c.pos = start
+    Ok(found)
+
+  // The name of the next value's tag, reading nothing, or None where it has none.
+  peekTag() -> Result[Option[string], string]
+    resolve()?
+    if pending == InTree
+      if tree is Tagged(name, _) then return Ok(Some(name))
+      return Ok(None)
+    if pending != AtCursor || !c.at('!') then return Ok(None)
+    val start = c.pos
+    c.pos += 1
+    val name = c.word(true)
+    c.pos = start
+    Ok(Some(name))
+
+  // Reads the next value's tag and answers its name, its payload becoming the next value; None,
+  // reading nothing, where the value has no tag.
+  tag() -> Result[Option[string], string]
+    resolve()?
+    if pending == InTree
+      if tree is Tagged(name, item)
+        tree = item
+        tagged = true
+        return Ok(Some(name))
+      return Ok(None)
+    if pending != AtCursor || !c.at('!') then return Ok(None)
+    spend()?
+    c.pos += 1
+    val name = c.word(true)
+    if !isName(name) || !c.space() then return Err("invalid tag")
+    depth += 1
+    tagged = true
+    Ok(Some(name))
+
+  // The next value, whole, as a tree.
+  value() -> Result[Value, string]
+    if pending == InTree
+      val v = tree
+      settle(v.kind, v)?
+      return Ok(v)
+    if pending == AtCursor
+      val v = c.read(depth, keyMode)?
+      settle(v.kind, v)?
+      return Ok(v)
+    if pending == WholeRecord then return wholeRecord()
+    Err("no value to read")
+
+  // Reads past the next value. Where it is an entry's value, its key must differ from every other
+  // key read past in that object.
+  skip() -> Result[unit, string]
+    if !frames.isEmpty
+      val f = frames(frames.length - 1)
+      if f.state == 2 && (f.kind == KeyedRecord || f.kind == Braced || f.kind == TreeObject)
+        val seen = f.skipped.getOrElse(Buffer[Value]())
+        if seen.contains(f.key) then return Err("duplicate key")
+        seen.addOne(f.key)
+        f.skipped = Some(seen)
+    value()?
+    Ok(())
+
+  // Opens the next value as an object and answers true, or answers false, reading nothing, where it
+  // is not one.
+  beginObject() -> Result[bool, string]
+    resolve()?
+    if pending == InTree
+      if tree is Obj(_)
+        val f = open(TreeObject, 0, "map")
+        f.source = tree
+        return Ok(true)
+      return Ok(false)
+    if pending == WholeRecord
+      open(if mode == PositionalMode then Positional else KeyedRecord, 0, "map")
+      return Ok(true)
+    if pending != AtCursor || !c.at('{') then return Ok(false)
+    spend()?
+    if depth >= c.limits.depth then return Err("nesting limit exceeded")
+    c.pos += 1
+    open(Braced, depth + 1, "map")
+    c.space()
+    Ok(true)
+
+  // Opens the next value as an array and answers true, or answers false, reading nothing, where it
+  // is not one.
+  beginArray() -> Result[bool, string]
+    resolve()?
+    if pending == InTree
+      if tree is SeqValue(_)
+        val f = open(TreeArray, 0, "array")
+        f.source = tree
+        return Ok(true)
+      return Ok(false)
+    if pending != AtCursor || !c.at('[') then return Ok(false)
+    spend()?
+    if depth >= c.limits.depth then return Err("nesting limit exceeded")
+    c.pos += 1
+    open(Bracketed, depth + 1, "array")
+    c.space()
+    Ok(true)
+
+  // Moves to the open object's next entry whose key is a string and answers the key, the entry's
+  // value becoming the next value; an entry with another key is read past. None, closing the object,
+  // after its last entry. Keys this reader reads past are checked for repeats here; a repeat among
+  // the keys it answers is the caller's to find.
+  nextField() -> Result[Option[string], string]
+    while advance()?
+      val f = frames(frames.length - 1)
+      if f.kind == Positional
+        slot(f)?
+        return Ok(Some(layout(f.index).name))
+      startKey(f)
+      if value()? is Text(name) then return Ok(Some(name))
+      skip()?
+    Ok(None)
+
+  // Moves to the open object's next entry and answers true, its key becoming the next value and then
+  // its value; false, closing the object, after its last entry. A positional row's keys are its
+  // layout's field names. Repeated keys are the caller's to find.
+  nextKey() -> Result[bool, string]
+    if !advance()? then return Ok(false)
+    val f = frames(frames.length - 1)
+    if f.kind == Positional
+      f.state = 1
+      tree = Text(layout(f.index).name)
+      pending = InTree
+    else startKey(f)
+    Ok(true)
+
+  // Moves to the open array's next item and answers true, the item becoming the next value; false,
+  // closing the array, after its last item.
+  nextItem() -> Result[bool, string]
+    clearPending()?
+    if frames.isEmpty then return Err("no array is open")
+    val f = frames(frames.length - 1)
+    if f.kind == Bracketed
+      if c.eat(']')
+        close()?
+        return Ok(false)
+      f.state = 2
+      pending = AtCursor
+      depth = f.depth
+      keyMode = false
+      return Ok(true)
+    if f.kind == TreeArray
+      if f.source is SeqValue(items)
+        if f.index < items.length
+          f.state = 2
+          tree = items(f.index)
+          pending = InTree
+          return Ok(true)
+      close()?
+      return Ok(false)
+    Err("no array is open")
+
+  // Whether the next value is an object, reading nothing.
+  private atObject() -> Result[bool, string]
+    resolve()?
+    if pending == InTree then return Ok(tree is Obj(_))
+    if pending == WholeRecord then return Ok(true)
+    Ok(c.at('{'))
+
+  // The string under `key` in the next value, an object: the name of its variant, or None where it
+  // has none. Reads nothing where the name is the object's first entry, written plainly; otherwise
+  // reads the object whole, the tree standing as the next value in its place.
+  private variantName(key: string) -> Result[Option[string], string]
+    resolve()?
+    if pending == AtCursor || pending == WholeRecord && mode == KeyedMode
+      val start = c.pos
+      val first = firstEntry(key)
+      c.pos = start
+      if first is Some(_) then return Ok(first)
+      if pending == AtCursor then tree = c.read(depth, keyMode)?
+      else
+        val row = c.fields(0, false)?
+        whole = Some(row)
+        tree = row
+      pending = InTree
+    elif pending == WholeRecord
+      tree = wholeRecord()?
+      pending = InTree
+    if tree is Obj(entries)
+      for (k, v) in entries
+        if k is Text(name)
+          if name == key
+            if v is Text(label) then return Ok(Some(label))
+            return Ok(None)
+    Ok(None)
+
+  // The string under `key` where it is the first entry of the object at the cursor and both are
+  // written plainly; moves the cursor.
+  private firstEntry(key: string) -> Option[string]
+    if pending == AtCursor
+      c.pos += 1
+      c.space()
+    if plainText(true) != Some(key) then return None
+    c.space()
+    if !c.eat(':') then return None
+    c.space()
+    plainText(false)
+
+  // The string at the cursor, a single-line quoted string or a bare word, read past; None for
+  // anything else.
+  private plainText(key: bool) -> Option[string]
+    if c.at('"')
+      if c.atTriple then return None
+      if c.quoted() is Ok(s) then return Some(s)
+      return None
+    val start = c.scanWord(key)
+    if c.pos == start then return None
+    if literal(c.src, start, c.pos) is Ok(Text(s)) then return Some(s)
+    None
+
+  // Charges one value to the record's expansion budget.
+  private spend() -> Result[unit, string]
+    if c.remaining <= 0 then return Err("expanded value limit exceeded")
+    c.remaining -= 1
+    Ok(())
+
+  // Puts the constant a `$name` at the cursor names in place of the reference, charging every value
+  // in it as the parser does.
+  private resolve() -> Result[unit, string]
+    if pending == NoValue then return Err("no value to read")
+    if pending != AtCursor then return Ok(())
+    if depth > c.limits.depth then return Err("nesting limit exceeded")
+    if !c.at('$') then return Ok(())
+    c.pos += 1
+    val name = c.word(keyMode)
+    if c.constants.get(name) is Some(v)
+      c.charge(v, depth)?
+      tree = v
+      pending = InTree
+      return Ok(())
+    Err("unknown constant " + name)
+
+  private open(kind: int, childDepth: int, what: string) -> Frame
+    val f = Frame(kind, childDepth, if tagged then "tag" else what)
+    tagged = false
+    pending = NoValue
+    frames.addOne(f)
+    f
+
+  private close() -> Result[unit, string]
+    val f = frames.remove(frames.length - 1)
+    settle(f.outer, Null)
+
+  // Reads past a value its decoder left unread, so the next entry or item can be reached.
+  private clearPending() -> Result[unit, string]
+    while pending != NoValue
+      skip()?
+    Ok(())
+
+  // Moves to the open object's next entry, answering false, and closing the object, after its last.
+  private advance() -> Result[bool, string]
+    clearPending()?
+    if frames.isEmpty then return Err("no object is open")
+    val f = frames(frames.length - 1)
+    if f.kind == KeyedRecord || f.kind == Braced
+      if f.kind == Braced && c.eat('}') || f.kind == KeyedRecord && c.end
+        close()?
+        return Ok(false)
+      if f.kind == Braced && c.end then return Err("expected }")
+      if f.count >= c.limits.fields then return Err("field limit exceeded")
+      f.count += 1
+      return Ok(true)
+    if f.kind == Positional
+      if f.index < layout.length then return Ok(true)
+      if !c.end then return Err("extra positional value")
+      close()?
+      return Ok(false)
+    if f.kind == TreeObject
+      if f.source is Obj(entries)
+        if f.index < entries.length then return Ok(true)
+      close()?
+      return Ok(false)
+    Err("no object is open")
+
+  // Makes the key of the entry `advance` reached the next value.
+  private startKey(f: Frame)
+    f.state = 1
+    if f.kind == TreeObject
+      if f.source is Obj(entries) then tree = entries(f.index).0
+      pending = InTree
+    else
+      pending = AtCursor
+      depth = f.depth
+      keyMode = true
+
+  // Makes the positional row's next field the next value: the value at the cursor, or the field's
+  // default where a lone `_` or the end of the row omits it.
+  private slot(f: Frame) -> Result[unit, string]
+    val field = layout(f.index)
+    f.state = 2
+    if c.omitted
+      if !c.end then c.pos += 1
+      if field.fallback is Some(v)
+        c.charge(v, 0)?
+        f.fallback = true
+        tree = v
+        pending = InTree
+        return Ok(())
+      return Err("missing field " + field.name)
+    f.fallback = false
+    pending = AtCursor
+    depth = 0
+    keyMode = false
+    Ok(())
+
+  // Moves past a value just read, of kind `kind`, and `v` itself where it was read whole: past the
+  // colon after a key, or past the separator after an entry's value or an item.
+  private settle(kind: string, v: Value) -> Result[unit, string]
+    val k = if tagged then "tag" else kind
+    tagged = false
+    pending = NoValue
+    if frames.isEmpty then return Ok(())
+    val f = frames(frames.length - 1)
+    if f.state == 1
+      f.state = 2
+      if f.kind == Positional then return slot(f)
+      f.key = v
+      if f.kind == TreeObject
+        if f.source is Obj(entries) then tree = entries(f.index).1
+        pending = InTree
+        return Ok(())
+      if k == "map" || k == "array" || k == "tag" then return Err("expected scalar key")
+      if f.kind == KeyedRecord
+        if v is Text(name) then names.addOne(name) else textKeys = false
+      c.space()
+      if !c.eat(':') then return Err("expected colon")
+      c.space()
+      pending = AtCursor
+      depth = f.depth
+      keyMode = false
+      return Ok(())
+    f.state = 0
+    if f.kind == KeyedRecord || f.kind == Braced
+      if f.kind == KeyedRecord then kinds.addOne(k)
+      if !c.space() && !c.end && !(f.kind == Braced && c.at('}')) then return Err("expected field separator")
+    elif f.kind == Positional
+      if !f.fallback
+        val declared = layout(f.index)
+        val field = if inferred then widenKind(declared, k) else declared
+        if !acceptsKind(field, k) then return Err(s"${field.name} expected ${field.kind}, got $k")
+        if inferred then widened.addOne(field)
+      f.index += 1
+      if !c.space() && !c.end then return Err("expected space")
+    elif f.kind == Bracketed
+      if !c.space() && !c.at(']') then return Err("expected space or ]")
+    else f.index += 1
+    Ok(())
+
+  // The record whole, as the parser reads it.
+  private wholeRecord() -> Result[Value, string]
+    if mode == KeyedMode
+      pending = NoValue
+      val row = c.fields(0, false)?
+      whole = Some(row)
+      return Ok(row)
+    beginObject()?
+    val pairs = Buffer[(Value, Value)]()
+    while nextKey()?
+      val k = value()?
+      pairs.addOne((k, value()?))
+    Ok(Obj(pairs.toVector))
+
+  // Reads past whatever of the record its decoder left unread, so the whole record is checked.
+  private finish() -> Result[unit, string]
+    while pending != NoValue || !frames.isEmpty
+      if pending != NoValue then skip()?
+      else
+        val f = frames(frames.length - 1)
+        if f.kind == Bracketed || f.kind == TreeArray then nextItem()? else nextKey()?
+    Ok(())
+
+  // The layout this record leaves for the next one, and whether it is running.
+  private layoutAfter() -> Vector[Field]
+    if mode == PositionalMode then return if inferred then widened.toVector else layout
+    if whole is Some(row) then return infer(row)
+    if !textKeys then return Vector.empty[Field]()
+    val fields = Buffer[Field]()
+    var i = 0
+    while i < names.length
+      fields.addOne(Field(names(i), runningKind(kinds(i))))
+      i += 1
+    fields.toVector
+
+// The kind a running layout infers from a value of kind `k`.
+private runningKind(k: string) -> string = if k == "int" || k == "real" then "number" else k
+
+// `Field.check`, from the kind of the value alone.
+private acceptsKind(f: Field, k: string) -> bool =
+  f.kind == "" || f.kind == k || (f.nullable && k == "null") || (f.kind == "number" && runningKind(k) == "number")
+
+// `Field.widen`, from the kind of the value alone.
+private widenKind(f: Field, k: string) -> Field
+  if f.kind == "null" && k != "null" then return Field(f.name, runningKind(k), true)
+  if k == "null" && f.kind != "null" then return Field(f.name, f.kind, true)
+  f
+
+// A pull reader over a value tree.
+private treePull(v: Value) -> SiftPull = SiftPull(Cursor("", Limits(), Map.empty[string, Value]()), InTree, v)
+
+// The value of type `A` the tree `v` holds: a value another reader produced, a constant, or a tree
+// built in memory. Nothing in a tree is charged against limits.
+fromValue[A: SiftDecoder](v: Value) -> Result[A, string] = A.decode(treePull(v))
+
+impl SiftReader
+  // One logical record, as `record` reads it, decoded straight from the text to an `A`. Ok(None) is a
+  // directive, blank line or comment. An error in the text fails as the parser fails, whatever the
+  // decoder found first; a record the text spells correctly that is not an `A` is Ok(Some(Err)), the
+  // layout state then advancing as the parser advances it.
+  private recordAs[A: SiftDecoder](c: Cursor) -> Result[Option[Result[A, Failure]], string]
+    val start = c.pos
+    c.startRecord()
+    c.space()
+    if c.end || c.at('@')
+      c.pos = start
+      nextRecord(c)?
+      return Ok(None)
+    var mode = PositionalMode
+    if active.isEmpty || implicitLayout
+      if c.at('{') && c.peek(1, '}')
+        val brace = c.pos
+        c.pos += 2
+        c.space()
+        if c.end then mode = KeyedMode else c.pos = brace
+      if mode != KeyedMode && (active.isEmpty || c.startsFields()) then mode = KeyedMode
+    val p = SiftPull(c, WholeRecord, Null)
+    p.mode = mode
+    p.layout = active
+    p.inferred = implicitLayout
+    val decoded = A.decode(p) match
+      Ok(x) -> p.finish().map(u -> x)
+      Err(e) -> Err(e)
+    decoded match
+      Ok(x) ->
+        val next = p.layoutAfter()
+        active = next
+        implicitLayout = if mode == PositionalMode then implicitLayout else !next.isEmpty
+        c.skipComment()
+        Ok(Some(Ok(x)))
+      Err(e) ->
+        val at = c.pos
+        c.pos = start
+        nextRecord(c)?
+        Ok(Some(Err(Failure(at, e))))
+
+  // Every record of a complete text decoded to an `A`, continuing from this reader's directive and
+  // layout state. A record that is not an `A` is an error at the line and column the decoder found
+  // it out.
+  readAllAs[A: SiftDecoder](text: string) -> Result[Vector[A], string] =
+    readAllWith[A](text, c -> recordAs[A](c) match
+      Ok(Some(Ok(x))) -> Ok(Some(x))
+      Ok(Some(Err(f))) ->
+        c.pos = f.at
+        Err(f.message)
+      Ok(None) -> Ok(None)
+      Err(e) -> Err(e))
+
+  // `push`, decoding the record a line completes to an `A`. A record that is not an `A` is an error
+  // at the line and column the decoder found it out; the reader has read past it and can go on.
+  pushAs[A: SiftDecoder](part: string) -> Result[Option[A], string] =
+    pushWith[A](part, c -> recordAs[A](c) match
+      Ok(Some(Ok(x))) -> Ok(Some(x))
+      Ok(Some(Err(f))) ->
+        c.pos = f.at
+        Err(f.message)
+      Ok(None) -> Ok(None)
+      Err(e) -> Err(e))
+
+// Every record of `text` decoded straight to an `A`, as `parse` reads them.
+decodeAll[A: SiftDecoder](text: string, limits: Limits = Limits()) -> Result[Vector[A], string] =
+  SiftReader(limits).readAllAs[A](text)

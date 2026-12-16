@@ -6,9 +6,9 @@ impl[A: SiftEncoder, B: SiftEncoder] SiftEncoder for Either[A, B]
     Right(x) -> Tagged("right", x.toSift())
 
 impl[A: SiftDecoder, B: SiftDecoder] SiftDecoder for Either[A, B]
-  static fromSift(v: Value) -> Result[Either[A, B], string] = v match
-    Tagged("left", x) -> Ok(Left(A.fromSift(x)?))
-    Tagged("right", x) -> Ok(Right(B.fromSift(x)?))
+  static decode(r: SiftPull) -> Result[Either[A, B], string] = r.tag()? match
+    Some("left") -> Ok(Left(A.decode(r)?))
+    Some("right") -> Ok(Right(B.decode(r)?))
     _ -> Err("expected !left or !right")
 
 impl[A: SiftEncoder, B: SiftEncoder] SiftEncoder for Result[A, B]
@@ -17,21 +17,114 @@ impl[A: SiftEncoder, B: SiftEncoder] SiftEncoder for Result[A, B]
     Err(x) -> Tagged("err", x.toSift())
 
 impl[A: SiftDecoder, B: SiftDecoder] SiftDecoder for Result[A, B]
-  static fromSift(v: Value) -> Result[Result[A, B], string] = v match
-    Tagged("ok", x) -> Ok(Ok(A.fromSift(x)?))
-    Tagged("err", x) -> Ok(Err(B.fromSift(x)?))
+  static decode(r: SiftPull) -> Result[Result[A, B], string] = r.tag()? match
+    Some("ok") -> Ok(Ok(A.decode(r)?))
+    Some("err") -> Ok(Err(B.decode(r)?))
     _ -> Err("expected !ok or !err")
-
-pair[A: SiftEncoder, B: SiftEncoder](p: (A, B)) -> Value =
-  SeqValue([p.0.toSift(), p.1.toSift()])
-
-asPair[A: SiftDecoder, B: SiftDecoder](v: Value) -> Result[(A, B), string]
-  if v is SeqValue(xs)
-    if xs.length == 2 then return Ok((A.fromSift(xs(0))?, B.fromSift(xs(1))?))
-  Err("expected pair")
 
 impl SiftEncoder for unit
   toSift() -> Value = Null
 
 impl SiftDecoder for unit
-  static fromSift(v: Value) -> Result[unit, string] = if v == Null then Ok(()) else Err("expected null")
+  static decode(r: SiftPull) -> Result[unit, string] = if r.value()? == Null then Ok(()) else Err("expected null")
+
+// A tuple is an array of its parts in order, as many as the tuple has.
+
+// Opens the array of an `n`-part tuple.
+private openTuple(r: SiftPull, n: int) -> Result[unit, string] =
+  if r.beginArray()? then Ok(()) else Err(s"expected array of $n")
+
+// The tuple's part `i` of `n`, decoded to an `A`.
+private part[A: SiftDecoder](r: SiftPull, i: int, n: int) -> Result[A, string]
+  if !r.nextItem()? then return Err(s"expected array of $n")
+  A.decode(r).mapErr(e -> s"[$i] $e")
+
+// Closes the array of an `n`-part tuple, which must hold no more.
+private closeTuple(r: SiftPull, n: int) -> Result[unit, string] =
+  if r.nextItem()? then Err(s"expected array of $n") else Ok(())
+
+impl[A: SiftEncoder, B: SiftEncoder] SiftEncoder for (A, B)
+  toSift() -> Value = SeqValue([self.0.toSift(), self.1.toSift()])
+
+impl[A: SiftDecoder, B: SiftDecoder] SiftDecoder for (A, B)
+  static decode(r: SiftPull) -> Result[(A, B), string]
+    openTuple(r, 2)?
+    val t = (part[A](r, 0, 2)?, part[B](r, 1, 2)?)
+    closeTuple(r, 2)?
+    Ok(t)
+
+impl[A: SiftEncoder, B: SiftEncoder, C: SiftEncoder] SiftEncoder for (A, B, C)
+  toSift() -> Value = SeqValue([self.0.toSift(), self.1.toSift(), self.2.toSift()])
+
+impl[A: SiftDecoder, B: SiftDecoder, C: SiftDecoder] SiftDecoder for (A, B, C)
+  static decode(r: SiftPull) -> Result[(A, B, C), string]
+    openTuple(r, 3)?
+    val t = (part[A](r, 0, 3)?, part[B](r, 1, 3)?, part[C](r, 2, 3)?)
+    closeTuple(r, 3)?
+    Ok(t)
+
+impl[A: SiftEncoder, B: SiftEncoder, C: SiftEncoder, D: SiftEncoder] SiftEncoder for (A, B, C, D)
+  toSift() -> Value = SeqValue([self.0.toSift(), self.1.toSift(), self.2.toSift(), self.3.toSift()])
+
+impl[A: SiftDecoder, B: SiftDecoder, C: SiftDecoder, D: SiftDecoder] SiftDecoder for (A, B, C, D)
+  static decode(r: SiftPull) -> Result[(A, B, C, D), string]
+    openTuple(r, 4)?
+    val t = (part[A](r, 0, 4)?, part[B](r, 1, 4)?, part[C](r, 2, 4)?, part[D](r, 3, 4)?)
+    closeTuple(r, 4)?
+    Ok(t)
+
+impl[
+    A: SiftEncoder,
+    B: SiftEncoder,
+    C: SiftEncoder,
+    D: SiftEncoder,
+    E: SiftEncoder
+] SiftEncoder for (A, B, C, D, E)
+  toSift() -> Value =
+    SeqValue([self.0.toSift(), self.1.toSift(), self.2.toSift(), self.3.toSift(), self.4.toSift()])
+
+impl[
+    A: SiftDecoder,
+    B: SiftDecoder,
+    C: SiftDecoder,
+    D: SiftDecoder,
+    E: SiftDecoder
+] SiftDecoder for (A, B, C, D, E)
+  static decode(r: SiftPull) -> Result[(A, B, C, D, E), string]
+    openTuple(r, 5)?
+    val t = (part[A](r, 0, 5)?, part[B](r, 1, 5)?, part[C](r, 2, 5)?, part[D](r, 3, 5)?, part[E](r, 4, 5)?)
+    closeTuple(r, 5)?
+    Ok(t)
+
+impl[
+    A: SiftEncoder,
+    B: SiftEncoder,
+    C: SiftEncoder,
+    D: SiftEncoder,
+    E: SiftEncoder,
+    F: SiftEncoder
+] SiftEncoder for (A, B, C, D, E, F)
+  toSift() -> Value = SeqValue(
+    [self.0.toSift(), self.1.toSift(), self.2.toSift(), self.3.toSift(), self.4.toSift(), self.5.toSift()]
+  )
+
+impl[
+    A: SiftDecoder,
+    B: SiftDecoder,
+    C: SiftDecoder,
+    D: SiftDecoder,
+    E: SiftDecoder,
+    F: SiftDecoder
+] SiftDecoder for (A, B, C, D, E, F)
+  static decode(r: SiftPull) -> Result[(A, B, C, D, E, F), string]
+    openTuple(r, 6)?
+    val t = (
+      part[A](r, 0, 6)?,
+      part[B](r, 1, 6)?,
+      part[C](r, 2, 6)?,
+      part[D](r, 3, 6)?,
+      part[E](r, 4, 6)?,
+      part[F](r, 5, 6)?
+    )
+    closeTuple(r, 6)?
+    Ok(t)

@@ -11,15 +11,26 @@ class SiftInput(val source: Reader, val limits: Limits = Limits())
   private var done = false
   private var stopped: Option[string] = None
 
-  next() -> Result[Option[Value], string]
+  next() -> Result[Option[Value], string] = pull[Value](part -> reader.push(part))
+
+  // The next record decoded straight to an `A`. A record that is not an `A` is an error that leaves
+  // the input at the next record.
+  nextAs[A: SiftDecoder]() -> Result[Option[A], string] =
+    pull[Result[A, Failure]](part -> reader.pushWith[Result[A, Failure]](part, c -> reader.recordAs[A](c)))? match
+      Some(Ok(x)) -> Ok(Some(x))
+      Some(Err(f)) -> Err(f.message)
+      None -> Ok(None)
+
+  // The next record, read with `push`, which stands where `reader.push` would.
+  private pull[R](push: (string) -> Result[Option[R], string]) -> Result[Option[R], string]
     // After a read or parse failure the next byte may still belong to the
     // rejected record. Never treat its suffix as a new row.
     if stopped is Some(reason) then return Err(reason)
-    val result = readRecord()
+    val result = readRecord(push)
     if result is Err(reason) then stopped = Some(reason)
     result
 
-  private readRecord() -> Result[Option[Value], string]
+  private readRecord[R](push: (string) -> Result[Option[R], string]) -> Result[Option[R], string]
     val line = Buffer[byte]()
     while !done
       if offset == chunk.length
@@ -31,16 +42,12 @@ class SiftInput(val source: Reader, val limits: Limits = Limits())
         if !done || line.length > 0
           val part = string.fromUtf8(line.toArray()).mapErr(e -> "invalid UTF-8")?
           line.clear()
-          if reader.push(part)? is Some(row) then return Ok(Some(row))
+          if push(part)? is Some(row) then return Ok(Some(row))
       else
         if line.length >= limits.recordBytes then return Err("line too large")
         line.addOne(chunk(offset))
         offset += 1
     reader.finish()?
-    Ok(None)
-
-  nextAs[A: SiftDecoder]() -> Result[Option[A], string]
-    if next()? is Some(row) then return Ok(Some(A.fromSift(row)?))
     Ok(None)
 
 impl SiftWriter

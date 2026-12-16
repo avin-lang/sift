@@ -1,6 +1,5 @@
 module sift
 
-import avin.Integer as Signed
 import avin.time as calendar
 import avin.time.{Time, DateTime, Period, Zoned}
 import avin.uuid.Uuid
@@ -12,71 +11,49 @@ impl SiftEncoder for BigInt
     None -> Tagged("bigint", Text(self.toString()))
 
 impl SiftDecoder for BigInt
-  static fromSift(v: Value) -> Result[BigInt, string]
-    if v is Integer(n) then return Ok(BigInt(n))
-    if v is Tagged("bigint", Text(digits))
-      if isIntegerText(digits)
-        if BigInt.parse(digits) is Some(n) then return Ok(n)
-    Err("expected integer or !bigint")
+  static decode(r: SiftPull) -> Result[BigInt, string] = bigOf(r.value()?)
 
-signed[N: Signed](x: N) -> Value
-  val narrow = long.wrap(x)
-  if N.wrap(narrow) == x then return Integer(narrow)
-  Tagged("bigint", Text(x.toString()))
+// The integer `v` writes, natively or as `!bigint "digits"`.
+private bigOf(v: Value) -> Result[BigInt, string]
+  if v is Integer(n) then return Ok(BigInt(n))
+  if v is Tagged("bigint", Text(digits))
+    if isIntegerText(digits)
+      if BigInt.parse(digits) is Some(n) then return Ok(n)
+  Err("expected integer or !bigint")
 
-asSigned[N: Signed](v: Value) -> Result[N, string]
-  if v is Integer(n)
-    val x = N.wrap(n)
-    if long.wrap(x) == n then return Ok(x)
-    return Err("integer out of range")
-  val big = BigInt.fromSift(v)?
-  if big < BigInt(N.MinValue) || big > BigInt(N.MaxValue) then return Err("integer out of range")
-  var result = N(0)
-  val digits = big.toString()
-  val negative = int(digits.byteAt(0)) == int('-')
-  var i = if negative then 1 else 0
-  while i < digits.byteLength
-    val d = N.wrap(int(digits.byteAt(i)) - int('0'))
-    result = result *% N.wrap(10) +% d
-    i += 1
-  Ok(if negative then N(0) -% result else result)
+// Every integer width, `int` and `long` among them: a native integer where the value fits in 64 bits,
+// otherwise `!bigint "digits"`. Decoding refuses a value outside the width's range.
+impl[N: Integer] SiftEncoder for N
+  toSift() -> Value
+    val narrow = long.wrap(self)
+    if N.wrap(narrow) == self then return Integer(narrow)
+    Tagged("bigint", Text(self.toString()))
 
-impl SiftEncoder for i1
-  toSift() -> Value = signed(self)
-
-impl SiftDecoder for i1
-  static fromSift(v: Value) -> Result[i1, string] = asSigned[i1](v)
-
-impl SiftEncoder for i8
-  toSift() -> Value = signed(self)
-
-impl SiftDecoder for i8
-  static fromSift(v: Value) -> Result[i8, string] = asSigned[i8](v)
-
-impl SiftEncoder for i16
-  toSift() -> Value = signed(self)
-
-impl SiftDecoder for i16
-  static fromSift(v: Value) -> Result[i16, string] = asSigned[i16](v)
-
-impl SiftEncoder for i128
-  toSift() -> Value = signed(self)
-
-impl SiftDecoder for i128
-  static fromSift(v: Value) -> Result[i128, string] = asSigned[i128](v)
-
-impl SiftEncoder for i256
-  toSift() -> Value = signed(self)
-
-impl SiftDecoder for i256
-  static fromSift(v: Value) -> Result[i256, string] = asSigned[i256](v)
+impl[N: Integer] SiftDecoder for N
+  static decode(r: SiftPull) -> Result[N, string]
+    val v = r.value()?
+    if v is Integer(n)
+      val x = N.wrap(n)
+      if long.wrap(x) == n then return Ok(x)
+      return Err("integer out of range")
+    val big = bigOf(v)?
+    if big < BigInt(N.MinValue) || big > BigInt(N.MaxValue) then return Err("integer out of range")
+    var result = N(0)
+    val digits = big.toString()
+    val negative = char(digits.byteAt(0)) == '-'
+    var i = if negative then 1 else 0
+    while i < digits.byteLength
+      val d = N.wrap(int(digits.byteAt(i)) - int('0'))
+      result = result *% N.wrap(10) +% d
+      i += 1
+    Ok(if negative then N(0) -% result else result)
 
 impl SiftEncoder for Time
   toSift() -> Value = Tagged("time", Text(self.toString()))
 
 impl SiftDecoder for Time
-  static fromSift(v: Value) -> Result[Time, string]
-    if v is Tagged("time", Text(s))
+  static decode(r: SiftPull) -> Result[Time, string]
+    if r.value()? is Tagged("time", Text(s))
       if calendar.parseTime(s) is Ok(x) then return Ok(x)
     Err("expected !time with a valid Time")
 
@@ -84,8 +61,8 @@ impl SiftEncoder for DateTime
   toSift() -> Value = Tagged("datetime", Text(self.toString()))
 
 impl SiftDecoder for DateTime
-  static fromSift(v: Value) -> Result[DateTime, string]
-    if v is Tagged("datetime", Text(s))
+  static decode(r: SiftPull) -> Result[DateTime, string]
+    if r.value()? is Tagged("datetime", Text(s))
       if calendar.parseDateTime(s) is Ok(x) then return Ok(x)
     Err("expected !datetime with a valid DateTime")
 
@@ -93,8 +70,8 @@ impl SiftEncoder for Period
   toSift() -> Value = Tagged("period", Text(self.toIsoString))
 
 impl SiftDecoder for Period
-  static fromSift(v: Value) -> Result[Period, string]
-    if v is Tagged("period", Text(s))
+  static decode(r: SiftPull) -> Result[Period, string]
+    if r.value()? is Tagged("period", Text(s))
       if calendar.parsePeriod(s) is Ok(x) then return Ok(x)
     Err("expected !period with a valid Period")
 
@@ -102,8 +79,8 @@ impl SiftEncoder for Zoned
   toSift() -> Value = Tagged("zoned", Text(self.toString()))
 
 impl SiftDecoder for Zoned
-  static fromSift(v: Value) -> Result[Zoned, string]
-    if v is Tagged("zoned", Text(s))
+  static decode(r: SiftPull) -> Result[Zoned, string]
+    if r.value()? is Tagged("zoned", Text(s))
       if calendar.parseZoned(s) is Ok(x) then return Ok(x)
     Err("expected !zoned with a valid Zoned")
 
@@ -111,7 +88,7 @@ impl SiftEncoder for Uuid
   toSift() -> Value = Tagged("uuid", Text(self.toString()))
 
 impl SiftDecoder for Uuid
-  static fromSift(v: Value) -> Result[Uuid, string]
-    if v is Tagged("uuid", Text(s))
+  static decode(r: SiftPull) -> Result[Uuid, string]
+    if r.value()? is Tagged("uuid", Text(s))
       if Uuid.parse(s) is Some(x) then return Ok(x)
     Err("expected !uuid with a valid Uuid")
