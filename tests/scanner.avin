@@ -233,3 +233,45 @@ multilineLocation()
   reader.push("two\"\"\" y: ,") match
     Err(e) -> assert(e.startsWith("line 3, column 11:"))
     Ok(_) -> fail("accepted a comma")
+
+// Every control character a bare word may not hold: U+0000 to U+001F except tab, CR and LF, which
+// separate or end, and U+007F.
+private wordControls() -> Vector[int]
+  val out = Buffer[int]()
+  for b in 0 ..< 0x20
+    if b != 9 && b != 10 && b != 13 then out.addOne(b)
+  out.addOne(0x7F)
+  out.toVector
+
+private rejectsControl(text: string, b: int)
+  sift.parse(text) match
+    Err(e) -> assert(e.contains("raw control character \\u{" + hex(b) + "} in a bare word"))
+    Ok(_) -> fail("accepted control byte " + hex(b) + " in " + text)
+
+@test("raw control characters are rejected in bare words in every position")
+bareControls()
+  for b in wordControls()
+    val c = char(b).toString()
+    rejectsControl("a" + c + "b: 1", b)
+    rejectsControl(c + "a: 1", b)
+    rejectsControl("x: a" + c + "b", b)
+    rejectsControl("x: " + c + "b", b)
+    rejectsControl("x: a" + c, b)
+    rejectsControl("x: [a" + c + " 1]", b)
+    rejectsControl("x: {k" + c + ": 1}", b)
+    rejectsControl("x: !t" + c + " 1", b)
+    rejectsControl("@const k a" + c + "\nx: $k", b)
+    rejectsControl("@schema a b\n1 x" + c, b)
+    rejectsControl("@schema a b\n1 _" + c, b)
+    rejectsControl("@schema a" + c + " b\n1 2", b)
+
+@test("tab and CR still separate bare words, and quoted escapes carry control characters")
+bareSeparators()
+  assert(must(sift.parse("x:\t1\ty:\t2")) == must(sift.parse("x: 1 y: 2")))
+  assert(must(sift.parse("x: 1\r\ny: 2")) == must(sift.parse("x: 1\ny: 2")))
+  val row = must(sift.parse("x: \"a\\u{1}b\" y: \"\\u{7f}\""))(0)
+  assert(row.get("x") == Some(sift.Text("a" + char(1).toString() + "b")))
+  assert(row.get("y") == Some(sift.Text(char(0x7F).toString())))
+  // A writer quotes text holding a control character, so it reads back.
+  val item = sift.Obj([(sift.Text("k" + char(2).toString()), sift.Text("v" + char(0x1F).toString()))])
+  assert(must(sift.parse(must(sift.write([item])))) == [item])

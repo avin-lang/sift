@@ -106,3 +106,52 @@ badSpread()
   must(r.push("@schema b = ...a name:string"))
   must(r.push("@use b"))
   assert(must(r.push("1 Bob")).get.get("name") == Some(sift.Text("Bob")))
+
+// A source that hands out its bytes `size` at a time.
+class Pieces(val bytes: Array[byte], val size: int): io.Reader
+  private var offset = 0
+  override read(max: int) -> Result[Array[byte], io.IoError]
+    val n = if size < max then size else max
+    val end = if bytes.length - offset < n then bytes.length else offset + n
+    val start = offset
+    offset = end
+    Ok(bytes.slice(start, end))
+
+// Every record `text` yields when it arrives `size` bytes at a time.
+private pulled(text: string, size: int, limits: sift.Limits = sift.Limits()) -> Result[Vector[Value], string]
+  val input = sift.SiftInput(Pieces(text.utf8, size), limits)
+  val rows = Buffer[Value]()
+  while input.next()? is Some(row)
+    rows.addOne(row)
+  Ok(rows.toVector)
+
+@test("pull reads match a whole-text parse at every chunk size")
+everyChunkSize()
+  val wide = "v: " + "é".repeat(300)
+  val text = "a: 1\n\n# c\nb: \"\"\"x\ny\"\"\" c: 雪\r\n@schema p q\n1 2\n@schema\n" + wide + "\nlast: z"
+  val expected = must(sift.parse(text))
+  for size in [1, 2, 3, 5, 7, 16, 255, 256, 257, 1000, 100000]
+    assert(must(pulled(text, size)) == expected)
+  assert(must(pulled(text + "\n", 4)) == expected)
+
+@test("the pull line bound is exact whether a line arrives whole or in pieces")
+pullLineBound()
+  val line = "k: " + "x".repeat(600)
+  val n = line.byteLength
+  for size in [1, 7, 600, 16384]
+    assert(must(pulled(line + "\nk: y\n", size, sift.Limits(recordBytes = n))).length == 2)
+    assert(pulled(line + "\nk: y\n", size, sift.Limits(recordBytes = n - 1)) == Err("line too large"))
+    assert(must(pulled(line, size, sift.Limits(recordBytes = n))).length == 1)
+    assert(pulled(line, size, sift.Limits(recordBytes = n - 1)) == Err("line too large"))
+
+@test("a UTF-8 character split across chunks decodes, and invalid UTF-8 fails at any split")
+splitCharacters()
+  for size in [1, 2, 3]
+    assert(must(pulled("k: 雪é\n", size)) == must(sift.parse("k: 雪é")))
+  val bad = Buffer[byte]()
+  for b in "k: a".utf8 do bad.addOne(b)
+  bad.addOne(byte(0xFF))
+  bad.addOne(byte(10))
+  for size in [1, 2, 5, 100]
+    val input = sift.SiftInput(Pieces(bad.toArray(), size))
+    assert(input.next() == Err("invalid UTF-8"))

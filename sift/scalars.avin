@@ -33,7 +33,7 @@ asSigned[N: Signed](v: Value) -> Result[N, string]
   if big < BigInt(N.MinValue) || big > BigInt(N.MaxValue) then return Err("integer out of range")
   var result = N(0)
   val digits = big.toString()
-  val negative = int(digits.byteAt(0)) == int('-')
+  val negative = char(digits.byteAt(0)) == '-'
   var i = if negative then 1 else 0
   while i < digits.byteLength
     val d = N.wrap(int(digits.byteAt(i)) - int('0'))

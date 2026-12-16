@@ -15,40 +15,53 @@ data Limits(
 // triple quotes, at a `#` outside a string, or at the end of the text; `end` answers whether the
 // cursor stands there. Scanning never backtracks except for the bounded key lookahead of
 // `startsFields`.
-private class Cursor(val src: string, val limits: Limits, var constants: Map[string, Value])
+// A value read once and reused. `size` is the number of values a consumer visits when it walks the
+// value, each reference inside it expanded; `reach` is the depth, relative to the value itself, of
+// its deepest map, array or tag, or -1 when it has none.
+private data Shared(value: Value, size: int, reach: int)
+
+private class Cursor(val src: string, val limits: Limits, var constants: Map[string, Shared])
   var pos = 0
   private val size = src.byteLength
   private var remaining = limits.expandedValues
+  // The depth of the deepest map, array or tag read or referenced since `startShared`.
+  private var deepest = -1
   // Set when the text ends inside a triple-quoted string, which a later line may still close.
   var unfinished = false
 
   // Starts the expansion budget of a new record.
   startRecord() = remaining = limits.expandedValues
 
-  // References share a tree in memory, but a consumer can visit every occurrence.
-  charge(v: Value, depth: int) -> Result[unit, string]
-    if depth > limits.depth then return Err("nesting limit exceeded")
-    if remaining <= 0 then return Err("expanded value limit exceeded")
-    remaining -= 1
-    v match
-      Obj(entries) ->
-        if depth >= limits.depth then return Err("nesting limit exceeded")
-        for (k, x) in entries
-          charge(k, depth + 1)?
-          charge(x, depth + 1)?
-      SeqValue(items) ->
-        if depth >= limits.depth then return Err("nesting limit exceeded")
-        for x in items
-          charge(x, depth + 1)?
-      Tagged(_, x) -> charge(x, depth + 1)?
-      _ -> ()
+  // Reads a value at depth 0 to be reused, measuring what each later use costs.
+  readShared() -> Result[Shared, string]
+    val before = remaining
+    deepest = -1
+    val v = read()?
+    Ok(Shared(v, before - remaining, deepest))
+
+  // Charges one use of `s` at `depth` against the limits. References share a tree in memory, but a
+  // consumer can visit every occurrence.
+  use(s: Shared, depth: int) -> Result[unit, string]
+    if depth > limits.depth || (s.reach >= 0 && depth + s.reach >= limits.depth)
+      return Err("nesting limit exceeded")
+    spend(s.size)?
+    if s.reach >= 0 then reached(depth + s.reach)
     Ok(())
 
+  // Charges `n` values against the record's expansion budget.
+  spend(n: int) -> Result[unit, string]
+    if n > remaining then return Err("expanded value limit exceeded")
+    remaining -= n
+    Ok(())
+
+  private reached(depth: int)
+    if depth > deepest then deepest = depth
+
   // Whether the byte at the cursor is `c`.
-  at(c: char) -> bool = pos < size && int(src.byteAt(pos)) == int(c)
+  at(c: char) -> bool = pos < size && char(src.byteAt(pos)) == c
 
   // Whether the byte `ahead` places past the cursor is `c`.
-  peek(ahead: int, c: char) -> bool = pos + ahead < size && int(src.byteAt(pos + ahead)) == int(c)
+  peek(ahead: int, c: char) -> bool = pos + ahead < size && char(src.byteAt(pos + ahead)) == c
 
   // Whether a triple quote starts at the cursor.
   atTriple -> bool = at('"') && peek(1, '"') && peek(2, '"')
@@ -78,25 +91,27 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
 
   // Moves past the longest bare word at the cursor and answers where it began. In key position a
   // colon ends the word, except the clock and offset colons inside a timestamp; in a schema
-  // declaration `=` ends it as well.
-  scanWord(key: bool = false, schema: bool = false) -> int
+  // declaration `=` ends it as well. A raw control character where a word continues is an error, the
+  // cursor standing on it.
+  scanWord(key: bool = false, schema: bool = false) -> Result[int, string]
     val start = pos
     while pos < size
       val k = byteClass(src, pos)
       if k == ColonByte
         if key && !clockColon(src, start, pos) then break
+      elif k == ControlByte then return Err(controlInWord(int(src.byteAt(pos))))
       elif k != WordByte then break
       elif schema && at('=') then break
       pos += 1
-    start
+    Ok(start)
 
-  word(key: bool = false, schema: bool = false) -> string
-    val start = scanWord(key, schema)
-    src.slice(start, pos)
+  word(key: bool = false, schema: bool = false) -> Result[string, string]
+    val start = scanWord(key, schema)?
+    Ok(src.slice(start, pos))
 
   // Whether the slot at the cursor is omitted: the record has ended or a bare `_` stands alone.
   omitted -> bool =
-    end || (at('_') && (pos + 1 == size || byteClass(src, pos + 1) != WordByte && byteClass(src, pos + 1) != ColonByte))
+    end || (at('_') && (pos + 1 == size || !continuesWord(byteClass(src, pos + 1))))
 
   // Look only at the first key token. Colons in strings, timestamps and nested objects do not mark
   // a new layout. The lookahead decodes nothing and charges nothing.
@@ -108,7 +123,9 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
       if !skipQuoted()
         pos = start
         return false
-    else scanWord(true)
+    elif scanWord(true).isErr
+      pos = start
+      return false
     space()
     val found = at(':')
     pos = start
@@ -209,10 +226,10 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
   read(depth: int = 0, key: bool = false) -> Result[Value, string]
     if depth > limits.depth then return Err("nesting limit exceeded")
     if eat('$')
-      val name = word(key)
-      if constants.get(name) is Some(v)
-        charge(v, depth)?
-        return Ok(v)
+      val name = word(key)?
+      if constants.get(name) is Some(s)
+        use(s, depth)?
+        return Ok(s.value)
       return Err("unknown constant " + name)
     if remaining <= 0 then return Err("expanded value limit exceeded")
     remaining -= 1
@@ -226,19 +243,23 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
       if bytes.length > limits.binaryBytes then return Err("binary limit exceeded")
       return Ok(Binary(bytes))
     if eat('!')
-      val name = word(true)
+      val name = word(true)?
       if !isName(name) || !space() then return Err("invalid tag")
+      reached(depth)
       return Ok(Tagged(name, read(depth + 1)?))
     if depth >= limits.depth && (at('{') || at('[')) then return Err("nesting limit exceeded")
-    if eat('{') then return fields(depth + 1, true)
+    if eat('{')
+      reached(depth)
+      return fields(depth + 1, true)
     if eat('[')
+      reached(depth)
       val items = Buffer[Value]()
       space()
       while !eat(']')
         items.addOne(read(depth + 1)?)
         if !space() && !at(']') then return Err("expected space or ]")
       return Ok(SeqValue(items.toVector))
-    val start = scanWord(key)
+    val start = scanWord(key)?
     if pos == start then return Err("expected value")
     literal(src, start, pos)
 

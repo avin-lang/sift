@@ -33,14 +33,20 @@ private val fieldKinds: Vector[string] = [
   "map", "tag"
 ]
 
-private column(c: Cursor, token: string) -> Result[Field, string]
+// Whether a schema token is a spread `...name` of another schema's fields.
+private isSpread(token: string) -> bool =
+  token.byteLength >= 3 && char(token.byteAt(0)) == '.' && char(token.byteAt(1)) == '.' && char(token.byteAt(2)) == '.'
+
+// A schema field and the expansion cost of its default, 0 when it has none.
+private column(c: Cursor, token: string) -> Result[(Field, int), string]
   val parts = token.stripSuffix("?").split(":")
   if parts.length > 2 || !isName(parts(0)) then return Err("invalid field " + token)
   val kind = if parts.length == 2 then parts(1) else ""
   if parts.length == 2 && !fieldKinds.contains(kind) then return Err("unknown type " + kind)
   val f = Field(parts(0), kind, token.endsWith("?"))
-  if !c.eat('=') then return Ok(f)
-  Ok(Field(f.name, kind, f.nullable, Some(f.check(c.read()?)?)))
+  if !c.eat('=') then return Ok((f, 0))
+  val s = c.readShared()?
+  Ok((Field(f.name, kind, f.nullable, Some(f.check(s.value)?)), s.size))
 
 // "line L, column C: message" for an error at byte offset `at` of `src`, where the record starting at
 // offset `start` begins on line `first`. Columns count bytes from 1.
@@ -50,17 +56,21 @@ private located(src: string, start: int, first: int, at: int, message: string) -
   val stop = if at < src.byteLength then at else src.byteLength
   var i = start
   while i < stop
-    if int(src.byteAt(i)) == int('\n')
+    if char(src.byteAt(i)) == '\n'
       line += 1
       lineStart = i + 1
     i += 1
   s"line $line, column ${at - lineStart + 1}: $message"
 
 class SiftReader(val limits: Limits = Limits())
-  private var constants = Map.empty[string, Value]()
+  private var constants = Map.empty[string, Shared]()
   private var schemas = Map.empty[string, Vector[Field]]()
+  // The expansion cost of each default, by schema and for the active layout, index for index with
+  // the fields; a field without a default costs 0.
+  private var schemaCosts = Map.empty[string, Vector[int]]()
   private var implicitLayout = false
   private var active = Vector.empty[Field]()
+  private var activeCosts = Vector.empty[int]()
   private var info = Obj(Vector.empty[(Value, Value)]())
   // Physical lines of a record whose triple-quoted string is still open, and their bytes with LFs.
   private val pending = Buffer[string]()
@@ -72,17 +82,21 @@ class SiftReader(val limits: Limits = Limits())
   running -> bool = implicitLayout
   schema -> Vector[Field] = active
 
-  // Data records can change the layout but never the directive tables.
-  private restoreLayout(fields: Vector[Field], inferred: bool)
+  private costs -> Vector[int] = activeCosts
+
+  // Data records can change the layout but never the directive tables. `fieldCosts` gives the
+  // expansion cost of each default, as `costs` reports it; a layout without defaults needs none.
+  private restoreLayout(fields: Vector[Field], inferred: bool, fieldCosts: Vector[int] = Vector.empty[int]())
     active = fields
+    activeCosts = fieldCosts
     implicitLayout = inferred
 
   // Only a standalone equals sign declares a name. An attached one starts a default.
   private schemaName(c: Cursor) -> Result[string, string]
     val start = c.pos
-    val first = c.word(false, true)
+    val first = c.word(false, true)?
     val separated = c.space()
-    if first.byteLength > 0 && int(first.byteAt(0)) == int('@')
+    if first.byteLength > 0 && char(first.byteAt(0)) == '@'
       return Err("invalid schema field " + first + "; name a schema with `@schema name = fields`")
     if separated && c.eat('=')
       if !isName(first) then return Err("invalid schema name")
@@ -94,47 +108,56 @@ class SiftReader(val limits: Limits = Limits())
   private define(c: Cursor) -> Result[unit, string]
     val name = schemaName(c)?
     val cols = Buffer[Field]()
+    val costs = Buffer[int]()
     while !c.end
-      val token = c.word(false, true)
+      val token = c.word(false, true)?
       if token == "" then return Err("expected schema field")
-      if token.byteLength >= 3 && int(token.byteAt(0)) == int('.') && int(token.byteAt(1)) == int('.') && int(token.byteAt(2)) == int('.')
+      if isSpread(token)
         val base = token.sliceFrom(3)
         if schemas.get(base) is Some(fs)
-          for f in fs
+          val baseCosts = schemaCosts.getOrElse(base, Vector.empty[int]())
+          var i = 0
+          while i < fs.length
+            val f = fs(i)
             if cols.exists(x -> x.name == f.name) then return Err("duplicate field " + f.name)
             cols.addOne(f)
+            costs.addOne(baseCosts(i))
+            i += 1
         else return Err("unknown schema " + base)
       else
-        val f = column(c, token)?
+        val (f, cost) = column(c, token)?
         if cols.exists(x -> x.name == f.name) then return Err("duplicate field " + f.name)
         cols.addOne(f)
+        costs.addOne(cost)
       if cols.length > limits.fields then return Err("schema too large")
       if !c.space() && !c.end then return Err("expected space")
     if name != ""
       if cols.length == 0 || schemas.contains(name) then return Err("empty or duplicate schema")
       if schemas.size >= limits.definitions then return Err("schema limit exceeded")
       schemas = schemas.updated(name, cols.toVector)
+      schemaCosts = schemaCosts.updated(name, costs.toVector)
     else
       active = cols.toVector
+      activeCosts = costs.toVector
       implicitLayout = false
     Ok(())
 
   private directive(c: Cursor) -> Result[unit, string]
-    val op = c.word()
+    val op = c.word()?
     if !c.space() && !c.end then return Err("expected space after directive")
     if op == "@schema" then return define(c)
     if op == "@meta"
       info = c.fields(0, false)?
       return Ok(())
-    val name = c.word()
+    val name = c.word()?
     if !c.space() && !c.end then return Err("expected space after name")
     if op == "@const"
       if !isName(name) || constants.contains(name) then return Err("invalid or duplicate constant")
       if constants.size >= limits.definitions then return Err("constant limit exceeded")
-      val v = c.read()?
+      val s = c.readShared()?
       c.space()
       if !c.end then return Err("extra constant input")
-      constants = constants.updated(name, v)
+      constants = constants.updated(name, s)
       c.constants = constants
       return Ok(())
     if !c.end then return Err("unexpected directive input")
@@ -142,6 +165,7 @@ class SiftReader(val limits: Limits = Limits())
     if op == "@use"
       if schemas.get(name) is Some(fs)
         active = fs
+        activeCosts = schemaCosts.getOrElse(name, Vector.empty[int]())
         implicitLayout = false
         return Ok(())
       return Err("unknown schema " + name)
@@ -162,22 +186,27 @@ class SiftReader(val limits: Limits = Limits())
         c.space()
         if c.end
           active = Vector.empty[Field]()
+          activeCosts = Vector.empty[int]()
           implicitLayout = false
           return Ok(Some(Obj(Vector.empty[(Value, Value)]())))
         c.pos = start
       if active.isEmpty || c.startsFields()
         val row = c.fields(0, false)?
         active = infer(row)
+        activeCosts = Vector.empty[int]()
         implicitLayout = !active.isEmpty
         return Ok(Some(row))
     val pairs = Buffer[(Value, Value)]()
     // Commit inferred types only after the complete positional row passes validation.
     val nextFields = Buffer[Field]()
-    for f in active
+    var i = 0
+    while i < active.length
+      val f = active(i)
       if c.omitted
         if !c.end then c.pos += 1
         if f.fallback is Some(v)
-          c.charge(v, 0)?
+          // A default was read at depth 0 within the limits; only its expansion counts again.
+          c.spend(activeCosts(i))?
           pairs.addOne((Text(f.name), v))
         else return Err("missing field " + f.name)
       else
@@ -186,6 +215,7 @@ class SiftReader(val limits: Limits = Limits())
         pairs.addOne((Text(f.name), field.check(value)?))
         if implicitLayout then nextFields.addOne(field)
       if !c.space() && !c.end then return Err("expected space")
+      i += 1
     if !c.end then return Err("extra positional value")
     if implicitLayout then active = nextFields.toVector
     Ok(Some(Obj(pairs.toVector)))
@@ -256,7 +286,7 @@ class SiftReader(val limits: Limits = Limits())
             if c.pos - start > limits.recordBytes then return Err(s"line $line: record too large")
             var i = lineEnd
             while i < c.pos
-              if int(text.byteAt(i)) == int('\n') then line += 1
+              if char(text.byteAt(i)) == '\n' then line += 1
               i += 1
           if v is Some(row) then rows.addOne(row)
       if c.pos < size then c.pos += 1

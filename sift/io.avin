@@ -10,6 +10,9 @@ class SiftInput(val source: Reader, val limits: Limits = Limits())
   private var offset = 0
   private var done = false
   private var stopped: Option[string] = None
+  // The bytes read so far of a line that runs past the end of a chunk: the first `heldLength`.
+  private var held = Array.empty[byte]()
+  private var heldLength = 0
 
   next() -> Result[Option[Value], string]
     // After a read or parse failure the next byte may still belong to the
@@ -19,25 +22,58 @@ class SiftInput(val source: Reader, val limits: Limits = Limits())
     if result is Err(reason) then stopped = Some(reason)
     result
 
+  // Each line is copied out of the chunk in one block once its LF is found; only a line that spans
+  // chunks is gathered in `held`. A line longer than `limits.recordBytes` bytes fails as soon as the
+  // bytes read of it pass that bound, before another chunk is read.
   private readRecord() -> Result[Option[Value], string]
-    val line = Buffer[byte]()
     while !done
       if offset == chunk.length
         chunk = source.read(16384).mapErr(e -> e.message)?
         offset = 0
         done = chunk.length == 0
-      if done || int(chunk(offset)) == 10
-        if !done then offset += 1
-        if !done || line.length > 0
-          val part = string.fromUtf8(line.toArray()).mapErr(e -> "invalid UTF-8")?
-          line.clear()
-          if reader.push(part)? is Some(row) then return Ok(Some(row))
+      if done
+        if heldLength > 0
+          if reader.push(takeHeld()?)? is Some(row) then return Ok(Some(row))
       else
-        if line.length >= limits.recordBytes then return Err("line too large")
-        line.addOne(chunk(offset))
-        offset += 1
+        var lf = offset
+        while lf < chunk.length && char(chunk(lf)) != '\n'
+          lf += 1
+        if lf > offset && heldLength + (lf - offset) > limits.recordBytes then return Err("line too large")
+        if lf == chunk.length
+          hold(offset, lf)
+          offset = lf
+        else
+          val part =
+            if heldLength == 0 then decoded(chunk.slice(offset, lf))?
+            else
+              hold(offset, lf)
+              takeHeld()?
+          offset = lf + 1
+          if reader.push(part)? is Some(row) then return Ok(Some(row))
     reader.finish()?
     Ok(None)
+
+  // Appends `chunk[from, until)` to the held bytes.
+  private hold(from: int, until: int)
+    val n = until - from
+    if heldLength + n > held.length
+      var capacity = if held.length == 0 then 256 else held.length * 2
+      while capacity < heldLength + n
+        capacity *= 2
+      val bigger = Array.fill(capacity, byte(0))
+      held.copyTo(bigger, 0, 0, heldLength)
+      held = bigger
+    chunk.copyTo(held, heldLength, from, n)
+    heldLength += n
+
+  // The held bytes as text, leaving none held.
+  private takeHeld() -> Result[string, string]
+    val n = heldLength
+    heldLength = 0
+    decoded(held.slice(0, n))
+
+  private decoded(bytes: Array[byte]) -> Result[string, string] =
+    string.fromUtf8(bytes).mapErr(e -> "invalid UTF-8")
 
   nextAs[A: SiftDecoder]() -> Result[Option[A], string]
     if next()? is Some(row) then return Ok(Some(A.fromSift(row)?))
@@ -46,10 +82,11 @@ class SiftInput(val source: Reader, val limits: Limits = Limits())
 impl SiftWriter
   send[A: SiftEncoder](sink: ByteWriter, a: A) -> Result[unit, string]
     val previous = state.schema
+    val previousCosts = state.costs
     val inferred = state.running
     val line = write(a.toSift())?
     sink.write(line.utf8) match
       Ok(_) -> Ok(())
       Err(e) ->
-        state.restoreLayout(previous, inferred)
+        state.restoreLayout(previous, inferred, previousCosts)
         Err(e.message)
