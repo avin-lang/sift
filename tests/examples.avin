@@ -45,8 +45,17 @@ readmeSyntax()
 
 @test("README: native types, typed map keys and tags")
 readmeTypes()
-  val row = only("date: 2026-12-14 time: 2026-12-14T19:00:00Z amount: 19.99d data: b64\"SGVsbG8=\" duration: 250ms address: 0xFF00")
-  for (name, kind) in [("date", "date"), ("time", "timestamp"), ("amount", "decimal"), ("data", "binary"), ("duration", "duration"), ("address", "int")]
+  val row = only(
+    "date: 2026-12-14 time: 2026-12-14T19:00:00Z amount: 19.99d data: b64\"SGVsbG8=\" duration: 250ms address: 0xFF00"
+  )
+  for (name, kind) in [
+    ("date", "date"),
+    ("time", "timestamp"),
+    ("amount", "decimal"),
+    ("data", "binary"),
+    ("duration", "duration"),
+    ("address", "int")
+  ]
     assertEq(kindOf(row, name), kind)
   assert(row.get("data") == Some(sift.Binary("Hello".utf8.toVector)))
   assert(row.get("duration") == Some(sift.Span(time.Duration(250000))))
@@ -72,14 +81,20 @@ readmeSchemas()
   assertEq(kindOf(rows(2), "time"), "timestamp")
   assert(rows(2).get("action") == Some(str("login")))
   assert(rows(3).get("reason") == Some(str("maintenance")))
-  val composed = rowsOf("@schema base = id:int time:timestamp\n@schema audit = ...base action:string\n@use audit\n7 2026-12-14T19:00:00Z login")
+  val composed = rowsOf(
+    "@schema base = id:int time:timestamp\n@schema audit = ...base action:string\n@use audit\n7 2026-12-14T19:00:00Z login"
+  )
   assert(composed(0).get("id") == Some(num(7)))
   assert(composed(0).get("action") == Some(str("login")))
 
 @test("README: comments, version, metadata and constants")
 readmeDirectives()
   val r = sift.SiftReader()
-  val rows = must(r.readAll("# Application event log\n@version 1\n@meta source: server01\n@const timeout 30s\n@const host localhost\nserver: api timeout: $timeout host: $host"))
+  val rows = must(
+    r.readAll(
+      "# Application event log\n@version 1\n@meta source: server01\n@const timeout 30s\n@const host localhost\nserver: api timeout: $timeout host: $host"
+    )
+  )
   assertEq(rows.length, 1)
   assert(rows(0).get("timeout") == Some(sift.Span(time.Duration(30000000))))
   assert(rows(0).get("host") == Some(str("localhost")))
@@ -88,7 +103,9 @@ readmeDirectives()
 
 @test("README: stream state example")
 readmeState()
-  val rows = rowsOf("@version 1\n@schema user = id:int name:string email:string? active:bool=true\n@use user\n1 \"Sam Lee\" null _\n@schema\nevent: logout")
+  val rows = rowsOf(
+    "@version 1\n@schema user = id:int name:string email:string? active:bool=true\n@use user\n1 \"Sam Lee\" null _\n@schema\nevent: logout"
+  )
   assertEq(rows.length, 2)
   assert(rows(0).get("name") == Some(str("Sam Lee")))
   assert(rows(0).get("active") == Some(sift.Bool(true)))
@@ -97,7 +114,9 @@ readmeState()
 @test("README: running schemas widen a null field to a nullable string")
 readmeRunning()
   val r = sift.SiftReader()
-  val rows = must(r.readAll("id:1 name: \"Alice Smith\" email: null\n2 bob null\n3 Carol \"carol@example.com\"\n4 Daniel null"))
+  val rows = must(
+    r.readAll("id:1 name: \"Alice Smith\" email: null\n2 bob null\n3 Carol \"carol@example.com\"\n4 Daniel null")
+  )
   assertEq(rows.length, 4)
   assert(rows(2).get("email") == Some(str("carol@example.com")))
   assert(rows(3).get("email") == Some(sift.Null))
@@ -129,7 +148,14 @@ readmeDeclarations()
 readmeValues()
   assert(only("x: \"caf\\u{e9} \\u{1F600}\"").get("x") == Some(str("café 😀")))
   assert(only("x: 2024-02-29T12:30-05:00").get("x") == only("x: 2024-02-29T17:30Z").get("x"))
-  for bad in ["x: 2024-02-29T12:30+00:00", "x: 2024-02-29T12:30-00:00", "x: 2024-02-29T12:30+0530", "@schema x:float", "@schema x:datetime", "@schema x:object"]
+  for bad in [
+    "x: 2024-02-29T12:30+00:00",
+    "x: 2024-02-29T12:30-00:00",
+    "x: 2024-02-29T12:30+0530",
+    "@schema x:float",
+    "@schema x:datetime",
+    "@schema x:object"
+  ]
     assert(!sift.parse(bad).isOk)
   assert(!sift.parse("x: \"a" + char(1).toString() + "b\"").isOk)
   assert(!sift.parse("x: \"\"\"a" + char(1).toString() + "b\"\"\"").isOk)

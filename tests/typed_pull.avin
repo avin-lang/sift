@@ -43,7 +43,9 @@ pullPositional()
   assert(must(sift.decodeAll[PullPoint]("@schema x y\n7 8")) == [PullPoint(7, 8)])
   assert(must(sift.decodeAll[PullPoint]("x: 1 y: 2\n3 4\n5 6")) == [PullPoint(1, 2), PullPoint(3, 4), PullPoint(5, 6)])
   // A running layout that changes shape starts again with a keyed row.
-  assert(must(sift.decodeAll[PullPoint]("x: 1 y: 2\ny: 3 x: 4\n5 6")) == [PullPoint(1, 2), PullPoint(4, 3), PullPoint(6, 5)])
+  assert(
+    must(sift.decodeAll[PullPoint]("x: 1 y: 2\ny: 3 x: 4\n5 6")) == [PullPoint(1, 2), PullPoint(4, 3), PullPoint(6, 5)]
+  )
   assert(failsAlike[PullPoint]("@schema x:int y:int\n1 2 3"))
   assert(failsAlike[PullPoint]("@schema x:int y:int\n1 a"))
   assert(failsAlike[PullPoint]("@use nothing\n1 2"))
@@ -90,7 +92,9 @@ pullTags()
   assert(sift.decodeAll[PullChoices]("e: 1 r: !ok 2").isErr)
   val animals: Vector[PullAnimal] = [PullCat("tom"), PullDog("rex", true)]
   assert(must(sift.decodeAll[PullAnimal]("type: PullCat name: tom\nname: rex good: true type: PullDog")) == animals)
-  assert(must(sift.decodeAll[PullBox[PullAnimal]]("v: {name: tom type: PullCat}")) == [PullBox[PullAnimal](PullCat("tom"))])
+  assert(
+    must(sift.decodeAll[PullBox[PullAnimal]]("v: {name: tom type: PullCat}")) == [PullBox[PullAnimal](PullCat("tom"))]
+  )
   assert(failure(sift.decodeAll[PullAnimal]("type: PullCow name: x")).endsWith("missing or unknown variant"))
   assert(failure(sift.decodeAll[PullAnimal]("name: x")).endsWith("missing or unknown variant"))
   assert(failsAlike[PullChoices]("e: !1x 1 r: !ok 2"))
@@ -170,18 +174,27 @@ pullDepth()
   val over = "nesting limit exceeded"
   assert(must(sift.decodeAll[PullBox[Vector[Vector[int]]]]("v: [[1]]", sift.Limits(depth = 2))).length == 1)
   assert(must(sift.decodeAll[PullBox[Vector[Vector[Vector[int]]]]]("v: [[[1]]]", sift.Limits(depth = 3))).length == 1)
-  assert(failure(sift.decodeAll[PullBox[Vector[Vector[Vector[int]]]]]("v: [[[1]]]", sift.Limits(depth = 2))).endsWith(over))
+  assert(
+    failure(sift.decodeAll[PullBox[Vector[Vector[Vector[int]]]]]("v: [[[1]]]", sift.Limits(depth = 2))).endsWith(over)
+  )
   assert(failsAlike[PullBox[Vector[Vector[Vector[int]]]]]("v: [[[1]]]", sift.Limits(depth = 2)))
   assert(must(sift.decodeAll[PullBox[Map[string, Value]]]("v: {a: !t 1}", sift.Limits(depth = 2))).length == 1)
   assert(failsAlike[PullBox[Map[string, Value]]]("v: {a: !t [1]}", sift.Limits(depth = 2)))
-  assert(must(sift.decodeAll[PullBox[Map[string, Either[int, int]]]]("v: {a: !left 1}", sift.Limits(depth = 2))).length == 1)
+  assert(
+    must(sift.decodeAll[PullBox[Map[string, Either[int, int]]]]("v: {a: !left 1}", sift.Limits(depth = 2))).length == 1
+  )
   assert(failsAlike[PullBox[Map[string, Either[Vector[int], int]]]]("v: {a: !left [1]}", sift.Limits(depth = 2)))
   val ref = "@const a [[1]]\nv: "
   assert(must(sift.decodeAll[PullBox[Vector[Vector[int]]]](ref + "$a", sift.Limits(depth = 2))).length == 1)
   assert(must(sift.decodeAll[PullBox[Vector[Vector[Vector[int]]]]](ref + "[$a]", sift.Limits(depth = 3))).length == 1)
-  assert(failure(sift.decodeAll[PullBox[Vector[Vector[Vector[int]]]]](ref + "[$a]", sift.Limits(depth = 2))).endsWith(over))
+  assert(
+    failure(sift.decodeAll[PullBox[Vector[Vector[Vector[int]]]]](ref + "[$a]", sift.Limits(depth = 2))).endsWith(over)
+  )
   assert(failsAlike[PullBox[Vector[Vector[Vector[int]]]]](ref + "[$a]", sift.Limits(depth = 2)))
-  assert(must(sift.decodeAll[PullBox[Vector[Either[int, int]]]]("@const t !left 1\nv: [$t]", sift.Limits(depth = 2))).length == 1)
+  assert(
+    must(sift.decodeAll[PullBox[Vector[Either[int, int]]]]("@const t !left 1\nv: [$t]", sift.Limits(depth = 2))).length
+      == 1
+  )
   assert(failsAlike[PullBox[Vector[Either[int, int]]]]("@const t !left 1\nv: [$t]", sift.Limits(depth = 1)))
 
 @test("typed value count limit is exact for values, references and defaults")

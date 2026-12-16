@@ -161,7 +161,9 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
         val b = src.byteAt(i)
         if isControl(int(b)) && b != '\n' && b != '\r'
           pos = i
-          return Err(s"raw control character in a multiline string; use an ordinary string with \\u{${hexText(int(b))}}")
+          return Err(
+            s"raw control character in a multiline string; use an ordinary string with \\u{${hexText(int(b))}}"
+          )
         i += 1
       val text = src.slice(pos + 3, close)
       pos = close + 3
