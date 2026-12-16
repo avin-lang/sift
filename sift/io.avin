@@ -4,8 +4,8 @@ import avin.io.Reader
 import avin.io.ByteWriter
 
 // Pull one record at a time. A chunk can split a UTF-8 character or contain many records.
-class SiftInput(val source: Reader, val limits: Limits = Limits(), legacyNames: bool = false)
-  val reader = SiftReader(limits, legacyNames)
+class SiftInput(val source: Reader, val limits: Limits = Limits())
+  val reader = SiftReader(limits)
   private var chunk = Array.empty[byte]()
   private var offset = 0
   private var done = false

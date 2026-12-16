@@ -143,13 +143,13 @@ invaliddirective()
 @test("reject malformed schema input")
 invalidschema()
   for bad in [
-    "@schema @empty",
+    "@schema empty =",
     "@schema x:int x:bool",
     "@schema x:unknown",
     "@schema x:int=null",
-    "@schema @base a:int\n@schema ...base a",
+    "@schema base = a:int\n@schema ...base a",
     "@schema ...missing",
-    "@schema @x a\n@schema @x b",
+    "@schema x = a\n@schema x = b",
     "@schema a:int b:int\n1",
     "@schema a:string? b:int\n_ 2",
     "@schema a:string=\"x\"b:int",
@@ -314,8 +314,8 @@ emptyRef()
 namespaces()
   val r = sift.SiftReader(sift.Limits(definitions = 1))
   must(r.push("@const x 1"))
-  must(r.push("@schema @x n:int"))
-  assert(!r.push("@schema @y n:int").isOk)
+  must(r.push("@schema x = n:int"))
+  assert(!r.push("@schema y = n:int").isOk)
   assert(!r.push("@const y 2").isOk)
   must(r.push("@use x"))
   assert(must(r.push("$x")).get.get("n") == Some(sift.Integer(1)))

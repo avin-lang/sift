@@ -129,7 +129,7 @@ timeLimits()
   assert(!sift.parse("x: 2024-02-29T24:00Z").isOk)
   assert(!sift.parse("x: 2024-02-29T12:60Z").isOk)
   assert(!sift.parse("x: 2024-02-29T12:00").isOk)
-  assert(x("x: 2024-02-29T12:00+2359").isOk)
+  assert(x("x: 2024-02-29T12:00+23:59").isOk)
   assert(!sift.parse("x: 2024-02-29T12:00+24:00").isOk)
   assert(!sift.parse("x: 2024-02-29t12:00Z").isOk)
 
@@ -147,7 +147,7 @@ bareText()
 
 @test("a timestamp key keeps its clock and offset colons")
 timestampKeys()
-  for key in ["2024-02-29T12:30Z", "2024-02-29T12:30:45Z", "2024-02-29T12:30:45.5+05:30", "2024-02-29T12:30-0800"]
+  for key in ["2024-02-29T12:30Z", "2024-02-29T12:30:45Z", "2024-02-29T12:30:45.5+05:30", "2024-02-29T12:30-08:00"]
     val rows = must(sift.parse(key + ": login"))
     assertEq(rows.length, 1)
     rows(0) match

@@ -38,5 +38,5 @@ private realText(x: real, canonical: bool) -> string
   sign + (if scientific.byteLength < fixed.byteLength then scientific else fixed)
 
 // Resolve the complete input stream before discarding any directive state.
-canonicalize(text: string, limits: Limits = Limits(), legacyNames: bool = false) -> Result[string, string] =
-  write(parse(text, limits, legacyNames)?, limits, canonical = true)
+canonicalize(text: string, limits: Limits = Limits()) -> Result[string, string] =
+  write(parse(text, limits)?, limits, canonical = true)

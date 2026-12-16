@@ -1,0 +1,126 @@
+module tests
+
+import sift
+import sift.Value
+
+// The value of field x in the only record of `text`.
+private fieldX(text: string) -> Result[Value, string]
+  val rows = sift.parse(text)?
+  Ok(rows(0).get("x").getOrElse(sift.Null))
+
+// The error `text` is rejected with, or a failure when it is accepted.
+private errorOf(text: string) -> string = sift.parse(text) match
+  Ok(_) -> fail("accepted " + text)
+  Err(e) -> e
+
+private refuses(text: string, message: string)
+  val e = errorOf(text)
+  if !e.contains(message) then fail("wrong error for " + text + ": " + e)
+
+private ch(b: int) -> string = char(b).toString()
+
+private controls() -> Vector[int]
+  val out = Buffer[int]()
+  var b = 0
+  while b < 32
+    out.addOne(b)
+    b += 1
+  out.addOne(127)
+  out.toVector
+
+// `b` (below 256) in lowercase hex without leading zeros.
+private hex(b: int) -> string
+  val digits = "0123456789abcdef"
+  val low = digits.slice(b % 16, b % 16 + 1)
+  if b < 16 then low else digits.slice(b / 16, b / 16 + 1) + low
+
+// The escape the writer uses for the control character `b`.
+private escapeOf(b: int) -> string
+  if b == int('\t') then return "\\t"
+  if b == int('\n') then return "\\n"
+  if b == int('\r') then return "\\r"
+  "\\u{" + hex(b) + "}"
+
+@test("\\u{hex} takes one to six hex digits in either case")
+unicodeEscapes()
+  assert(fieldX("x: \"\\u{0}\"") == Ok(sift.Text(ch(0))))
+  assert(fieldX("x: \"\\u{41}\"") == Ok(sift.Text("A")))
+  assert(fieldX("x: \"\\u{e9}\\u{E9}\"") == Ok(sift.Text("éé")))
+  assert(fieldX("x: \"\\u{1F600}\"") == Ok(sift.Text("😀")))
+  assert(fieldX("x: \"\\u{00004A}\"") == Ok(sift.Text("J")))
+  assert(fieldX("x: \"\\u{10FFFF}\"") == Ok(sift.Text(ch(0x10FFFF))))
+  assert(fieldX("x: \"\\u{D7FF}|\\u{E000}\"") == Ok(sift.Text(ch(0xD7FF) + "|" + ch(0xE000))))
+  assert(fieldX("x: \"a\\u{20}b\\n\\u{22}\"") == Ok(sift.Text("a b\n\"")))
+  val rows = must(sift.parse("\"\\u{41}\": 1"))
+  assert(rows(0).get("A") == Some(sift.Integer(1)))
+
+@test("a malformed \\u escape is an error naming what is wrong")
+badUnicodeEscapes()
+  refuses("x: \"\\u{}\"", "empty \\u{} escape")
+  refuses("x: \"\\u{g}\"", "invalid hex digit in \\u escape")
+  refuses("x: \"\\u{4g}\"", "invalid hex digit in \\u escape")
+  refuses("x: \"\\u{41\"", "unterminated \\u escape")
+  refuses("x: \"\\u{41", "unterminated \\u escape")
+  refuses("x: \"\\u41\"", "expected { after \\u")
+  refuses("x: \"\\u\"", "expected { after \\u")
+  refuses("x: \"\\u{0000041}\"", "more than 6 hex digits")
+  refuses("x: \"\\u{110000}\"", "above U+10FFFF")
+  refuses("x: \"\\u{FFFFFF}\"", "above U+10FFFF")
+  refuses("x: \"\\u{D800}\"", "surrogate")
+  refuses("x: \"\\u{dfff}\"", "surrogate")
+  refuses("x: \"\\u{-1}\"", "invalid hex digit in \\u escape")
+  refuses("x: \"\\U{41}\"", "unknown escape")
+  refuses("x: b64\"\\u{41}\"", "invalid base64")
+
+@test("multiline strings keep \\u{hex} as literal text")
+multilineKeepsBackslashU()
+  assert(fieldX("x: \"\"\"\\u{41}\"\"\"") == Ok(sift.Text("\\u{41}")))
+
+@test("ordinary quoted strings reject every raw control character except tab")
+rawControls()
+  for b in controls()
+    val text = "x: \"a" + ch(b) + "b\""
+    if b == int('\t') then assert(fieldX(text) == Ok(sift.Text("a\tb")))
+    elif b == int('\n') then refuses(text, "unterminated string")
+    else refuses(text, "raw control character in a string; escape it as \\u{")
+  refuses("x: \"" + ch(0x1F) + "\"", "escape it as \\u{1f}")
+  refuses("x: \"" + ch(127) + "\"", "escape it as \\u{7f}")
+  refuses("x: \"" + ch(0) + "\"", "escape it as \\u{0}")
+  refuses("\"a" + ch(1) + "\": 1", "raw control character")
+
+@test("every control character can be written with an escape")
+escapedControls()
+  for b in controls()
+    val expected = Ok(sift.Text("a" + ch(b) + "b"))
+    assert(fieldX("x: \"a\\u{" + hex(b) + "}b\"") == expected)
+    assert(fieldX("x: \"a\\u{" + hex(b).toUpper + "}b\"") == expected)
+  assert(fieldX("x: \"\\n\\r\\t\"") == Ok(sift.Text("\n\r\t")))
+
+@test("multiline strings keep raw LF, CR and tab and reject other control characters")
+multilineControls()
+  assert(fieldX("x: \"\"\"a\r\n\tb\"\"\"") == Ok(sift.Text("a\r\n\tb")))
+  for b in controls()
+    if b != int('\n') && b != int('\r') && b != int('\t')
+      refuses("x: \"\"\"a" + ch(b) + "b\"\"\"", "raw control character in a multiline string")
+  refuses("x: \"\"\"line one\n" + ch(27) + "\"\"\"", "\\u{1b}")
+
+@test("the writer escapes every C0 character and DEL and reads them back")
+writerControls()
+  for b in controls()
+    val s = "a" + ch(b) + "b"
+    val esc = escapeOf(b)
+    val row = sift.Obj([(sift.Text("x"), sift.Text(s)), (sift.Text(s), sift.Integer(1))])
+    for canonical in [false, true]
+      val out = must(sift.write([row], canonical = canonical))
+      var i = 0
+      while i < out.byteLength - 1
+        val c = int(out.byteAt(i))
+        if c < 32 || c == 127 then fail(s"raw control byte $c in $out")
+        i += 1
+      assert(out.contains("\"a" + esc + "b\""))
+      val back = must(sift.parse(out))(0)
+      assert(back.get("x") == Some(sift.Text(s)))
+      assert(back.get(s) == Some(sift.Integer(1)))
+      if !canonical then assert(back == row)
+  val bare = sift.Obj([(sift.Text("x"), sift.Text("a" + ch(1)))])
+  assertEq(must(sift.write([bare])), "x: \"a\\u{1}\"\n")

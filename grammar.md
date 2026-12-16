@@ -1,6 +1,6 @@
 # SIFT lexical grammar
 
-**Draft for review.** This document proposes a stable spelling and interpretation for SIFT tokens. It covers the first item in [Recommended next steps](improvements.md#1-freeze-the-lexical-grammar). The record and directive productions supply the context needed to tokenize a stream. The [README](README.md) describes schema state, validation and Avin codecs.
+This document specifies the spelling and interpretation of SIFT v1 tokens. The record and directive productions supply the context needed to tokenize a stream. The [README](README.md) describes schema state, validation and Avin codecs.
 
 ## 1. Notation
 
@@ -37,11 +37,14 @@ LF ends a logical record outside triple quotes. CRLF works because the CR is tra
 
 ```ebnf
 quoted       = '"' (ordinary | escape)* '"' ;
-ordinary     = ? any Unicode scalar except double quote, backslash, CR and LF ? ;
-escape       = backslash ('"' | backslash | 'n' | 'r' | 't') ;
+ordinary     = ? any Unicode scalar except double quote, backslash and control ? ;
+control      = ? U+0000 through U+0008, U+000A through U+001F, or U+007F ? ;
+escape       = backslash ('"' | backslash | 'n' | 'r' | 't' | unicode) ;
+unicode      = 'u{' hex-digit hex-digit? hex-digit? hex-digit? hex-digit? hex-digit? '}' ;
 backslash    = ? U+005C ? ;
 multiline    = '"""' raw-char* '"""' ;
-raw-char     = ? any Unicode scalar at a position where three double quotes do not begin ? ;
+raw-char     = ? any Unicode scalar except control other than CR and LF,
+                 at a position where three double quotes do not begin ? ;
 
 bare-word    = bare-char+ ;
 bare-char    = ? any Unicode scalar except space, tab, CR, LF, ", #, comma, colon, [, ], { and } ? ;
@@ -49,6 +52,10 @@ bare-string  = ? a bare-word classified as text by section 6 ? ;
 ```
 
 At an opening quote, try the triple delimiter first. A multiline string ends at the first subsequent triple delimiter. Preserve all enclosed characters, including indentation, backslashes and the exact CR and LF characters. Ordinary escapes decode respectively to double quote, backslash, LF, CR and tab. Reject unknown escapes and unterminated strings. Use an ordinary string with escaped quotes to include three consecutive quotes.
+
+The escape `\u{hex}` stands for the Unicode scalar value written as one to six hexadecimal digits in either case, so `"\u{41}"`, `"\u{e9}"` and `"\u{1F600}"` are `A`, `é` and `😀`. Reject empty braces, a missing brace, more than six digits, a surrogate code point (U+D800 through U+DFFF) and any value above U+10FFFF.
+
+A control character — U+0000 through U+001F except tab, and U+007F — never appears raw in an ordinary quoted string. Spell LF, CR and tab as `\n`, `\r` and `\t`, and the others as `\u{hex}`. A raw tab is allowed. A multiline string has no escapes: it keeps raw LF, CR and tab, and rejects every other control character, so text containing one needs an ordinary string.
 
 **Quote a string** if it is empty, contains an excluded bare character, starts with `!` or `$`, or would resolve to a literal or an error. Quote an initial `@` at the start of a record and a standalone `_` in a positional slot. These rules apply equally to string keys. Quoting is always allowed for string values. A comma is never a separator.
 
@@ -86,7 +93,7 @@ date         = year '-' two '-' two ;
 timestamp    = date 'T' clock offset ;
 clock        = two ':' two (':' two fraction?)? ;
 fraction     = '.' digits ;
-offset       = 'Z' | sign two ':'? two ;
+offset       = 'Z' | sign two ':' two ;
 
 binary       = 'b64' '"' base64 '"' ;
 base64       = quartet* tail? ;
@@ -96,8 +103,8 @@ b64-char     = letter | digit | '+' | '/' ;
 ```
 
 - Use the proleptic Gregorian calendar with year zero. A signed year has 4–18 digits. Validate month lengths and leap years. A date must fit a signed 32-bit count of days from 1970-01-01.
-- Hours run from 00 through 23, minutes and seconds from 00 through 59. Omitted seconds are zero. A fraction contains 1–6 digits and follows seconds. An offset is mandatory and its magnitude cannot exceed 23:59. Subtract the offset to obtain UTC. The result must fit signed 64-bit microseconds from the Unix epoch.
-- The uppercase `T` joins the date and clock. A space would start a separate token. Examples include `2024-02-29T12:30Z` and `2024-02-29T12:30:45.123456-0530`.
+- Hours run from 00 through 23, minutes and seconds from 00 through 59. Omitted seconds are zero. A fraction contains 1–6 digits and follows seconds. An offset is mandatory: exactly an uppercase `Z`, or a sign, two hour digits, a colon and two minute digits. Its magnitude cannot exceed 23:59. A zero offset is spelled `Z`, so `+00:00` and `-00:00` are errors, as are `+0530` and `+5:30`. Subtract the offset to obtain UTC. The result must fit signed 64-bit microseconds from the Unix epoch.
+- The uppercase `T` joins the date and clock. A space would start a separate token. Examples include `2024-02-29T12:30Z` and `2024-02-29T12:30:45.123456-05:30`.
 - Base64 uses the standard alphabet with required padding and zero unused bits. Empty `b64""` is valid. Whitespace, escapes and URL-safe substitutions are excluded.
 
 ## 6. Token resolution
@@ -140,7 +147,7 @@ columns      = column (space column)* ;
 column       = '...' name | name (':' type)? '?'? ('=' value)? ;
 type         = 'null' | 'number' | 'int' | 'real' | 'decimal' | 'string'
              | 'bool' | 'date' | 'timestamp' | 'duration' | 'binary'
-             | 'array' | 'map' | 'tag' | 'float' | 'datetime' | 'object' ;
+             | 'array' | 'map' | 'tag' ;
 use          = '@use' space name ;
 constant     = '@const' space name space value ;
 metadata     = '@meta' (space keyed)? ;
@@ -153,7 +160,7 @@ The parser uses stream state to resolve alternatives that overlap.
 2. With an explicit layout, consume positional slots. Otherwise a standalone `{}` is an empty record. With no layout, require a keyed record or the empty record.
 3. With a running layout, scan one possible scalar key or reference and skip the following gap. A separating colon selects a keyed record. Otherwise parse a positional row. A leading array, object or tag starts a positional value. Never search the whole line for a colon.
 4. In a positional slot only, an entire bare `_` means omission. A quoted `"_"` is text. A reference used as a key must resolve to a scalar. Reject duplicate keys by typed value after resolving references.
-5. In schema declarations, a standalone `=` surrounded by separators introduces a named layout. An attached `=` starts a field default. A bare `@schema` clears the active layout. The type aliases `float`, `datetime` and `object` mean `real`, `timestamp` and `map` respectively.
+5. In schema declarations, a standalone `=` surrounded by separators introduces a named layout. An attached `=` starts a field default. A bare `@schema` clears the active layout. Each type has exactly one spelling; any other type name is an error.
 
 | Input with a running layout | Interpretation |
 |---|---|
@@ -168,10 +175,8 @@ The parser uses stream state to resolve alternatives that overlap.
 
 Positional examples assume compatible fields. Grammar alone cannot validate previously declared names, missing fields, inferred types or defaults.
 
-## 8. Compatibility and implementation notes
+## 8. Versions and compatibility
 
-A compatible reader must preserve both the type and value of existing tokens. Introduce new specialized values with explicit tags such as `!uuid "…"`. Reclassifying a previously valid bare string requires a new wire revision. Keep quoted strings as strings even when their contents resemble future literals.
+This grammar is SIFT v1, the version `@version 1` declares. A compatible reader must preserve both the type and value of existing tokens. Introduce new specialized values with explicit tags such as `!uuid "…"`. Reclassifying a valid bare string requires a new wire version. Keep quoted strings as strings even when their contents resemble future literals.
 
-The current Avin reader additionally accepts legacy schema markers `@name` and `@-`, with ambiguous v3 naming available through `legacyNames = true`. These are migration forms outside the proposed grammar. The reader accepts binary literals only in the ordinary single-line form emitted by the writer and rejects a triple-quoted payload.
-
-For a future revision, replay a fixed corpus of bare and quoted tokens against both readers. Compare resolved types and values, include malformed inputs with expected errors, and test the record examples above after compatible running layouts. The current [grammar tests](tests/grammar.avin), [running schema tests](tests/running.avin) and [boundary tests](tests/boundaries.avin) provide starting cases.
+Before changing the grammar, replay a fixed corpus of bare and quoted tokens against the old and new readers. Compare resolved types and values, include malformed inputs with expected errors, and test the record examples above after compatible running layouts. The [grammar tests](tests/grammar.avin), [scanner tests](tests/scanner.avin), [string tests](tests/strings.avin), [running schema tests](tests/running.avin) and [boundary tests](tests/boundaries.avin) hold those cases for the Avin implementation.

@@ -40,6 +40,25 @@ private skipDigits(s: string, i: int, stop: int) -> int
     j += 1
   j
 
+// Whether the byte `b` is a control character an ordinary quoted string must escape: U+0000 to
+// U+001F except tab, and U+007F.
+private isControl(b: int) -> bool = (b < 0x20 && b != int('\t')) || b == 0x7F
+
+// `n` in lowercase hexadecimal without leading zeros, the canonical digits of a `\u{…}` escape.
+private hexText(n: int) -> string
+  if n == 0 then return "0"
+  val digits = "0123456789abcdef"
+  val out = StringWriter()
+  var shift = 28
+  var started = false
+  while shift >= 0
+    val d = (n >> shift) & 15
+    if d != 0 || started
+      started = true
+      out.write(digits.slice(d, d + 1))
+    shift -= 4
+  out.text
+
 // The offset after exactly two digits at `i`, or -1.
 private twoDigits(s: string, i: int, stop: int) -> int =
   if i + 2 <= stop && isDigit(s, i) && isDigit(s, i + 1) then i + 2 else -1
@@ -75,6 +94,20 @@ private clockColon(s: string, start: int, stop: int) -> bool
       if fraction == i + 1 then return false
       i = fraction
   i < stop && isSign(s, i) && twoDigits(s, i + 1, stop) == stop
+
+// Checks the offset ending the timestamp word `s[from, stop)`: exactly `Z` or a sign, two hour
+// digits, a colon and two minute digits, at most 23:59 and never zero, which is spelled `Z`.
+private offsetCheck(s: string, from: int, stop: int) -> Result[unit, string]
+  if byteIs(s, stop - 1, 'Z') then return Ok(())
+  val sign = stop - 6
+  val hourEnd = if sign > from && isSign(s, sign) then twoDigits(s, sign + 1, stop) else -1
+  val shaped = hourEnd == sign + 3 && byteIs(s, hourEnd, ':') && twoDigits(s, sign + 4, stop) == stop
+  if !shaped then return Err("timestamp offset must be Z or ±HH:MM")
+  val hours = (int(s.byteAt(sign + 1)) - int('0')) * 10 + int(s.byteAt(sign + 2)) - int('0')
+  val minutes = (int(s.byteAt(sign + 4)) - int('0')) * 10 + int(s.byteAt(sign + 5)) - int('0')
+  if hours > 23 || minutes > 59 then return Err("timestamp offset out of range")
+  if hours == 0 && minutes == 0 then return Err("a zero timestamp offset is spelled Z")
+  Ok(())
 
 // What a bare word resolves to under section 6 of grammar.md, before any range check.
 private data Shape
@@ -245,7 +278,9 @@ private literal(s: string, start: int, stop: int) -> Result[Value, string] = sha
     val text = textAt(s, start, stop)
     if date == stop
       if time.parseDate(text) is Ok(d) then return Ok(Day(d))
-    elif time.parseTimestamp(text) is Ok(t) then return Ok(Timestamp(t))
+    else
+      offsetCheck(s, date, stop)?
+      if time.parseTimestamp(text) is Ok(t) then return Ok(Timestamp(t))
     Err("invalid date or timestamp")
   ColonShape -> Err("quote strings containing a colon")
   RealShape -> s.slice(start, stop).toRealOption() match
@@ -253,7 +288,8 @@ private literal(s: string, start: int, stop: int) -> Result[Value, string] = sha
     None -> Err("real out of range")
   BadNumberShape -> Err("invalid or out-of-range number")
 
-// Whether `s` can be written as a bare word in every position: nonempty, free of delimiters, not
+// Whether `s` can be written as a bare word in every position: nonempty, free of delimiters and
+// control characters, not
 // starting with `@`, `$` or `!`, not the omission marker `_`, and read back as the same text.
 private isBare(s: string) -> bool
   val n = s.byteLength
@@ -261,7 +297,7 @@ private isBare(s: string) -> bool
   if n == 1 && byteIs(s, 0, '_') then return false
   var i = 0
   while i < n
-    if byteClass(s, i) != WordByte then return false
+    if byteClass(s, i) != WordByte || isControl(int(s.byteAt(i))) then return false
     i += 1
   shape(s, 0, n) == TextShape
 

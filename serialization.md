@@ -58,7 +58,7 @@ Canonicalizing an empty or directive-only stream produces zero bytes. An empty r
 
 ## Byte-level rules
 
-1. Encode UTF-8 without a byte-order mark. Emit one self-describing record per line. Use LF only, with no leading or trailing spaces. Every output line must decode independently under the [SIFT Lines proposal](stateless.md).
+1. Encode UTF-8 without a byte-order mark. Emit one self-describing record per line. Use LF only, with no leading or trailing spaces. Every output line must decode independently under the [SIFT Lines profile](stateless.md).
 2. Separate a key and its value with a colon and one ASCII space. Separate fields and array elements with one ASCII space. Use no padding inside brackets or braces. Only an empty top-level record has outer braces.
 3. Sort every object's keys using the order below. Reject duplicate typed keys and non-scalar keys. Recurse into arrays and tag payloads without changing element order.
 4. Use the scalar spellings below. Apply the same spelling to a scalar in key or value position.
@@ -86,7 +86,7 @@ m: {true: y 1d: d 10: a 2: b null: n 1.0: r "1": s}
 | Real | Finite binary64 only. Both zeros become `0.0`. Use the real-number rule below. |
 | Exact decimal | Plain decimal digits with suffix `d`. Drop trailing fractional zeros and a redundant decimal point. Preserve whole-number zeros. Zero becomes `0d`. |
 | Date | Gregorian year-month-day with two-digit month and day. Pad years to at least four digits. Use a minus for negative years and a plus above 9999. |
-| Timestamp | UTC date, uppercase `T`, two-digit hour, minute and second separated by colons, then `Z`. Before the Z, include fractional seconds only if nonzero, dropping trailing zeros from microseconds. |
+| Timestamp | UTC date, uppercase `T`, two-digit hour, minute and second separated by colons, then `Z`, never a numeric offset. Before the Z, include fractional seconds only if nonzero, dropping trailing zeros from microseconds. |
 | Duration | Signed decimal count of microseconds followed by `us`. |
 | Binary | Standard padded Base64 inside `b64"..."`, with zero unused bits and no internal whitespace. |
 | Tag | `!`, original name, one ASCII space, recursively serialized payload. |
@@ -95,9 +95,9 @@ For a nonzero real, start with the shortest significant decimal digits that roun
 
 ### String spelling
 
-Use a bare word whenever the [lexical grammar](grammar.md) resolves it to the same text and it is safe in every record position. Quote empty strings, the standalone underscore, strings starting with `@`, `$` or `!`, and any text containing space, tab, CR, LF, double quote, hash, comma, colon, square brackets or braces. Quote any token that would become another type or a lexical error.
+Use a bare word whenever the [lexical grammar](grammar.md) resolves it to the same text and it is safe in every record position. Quote empty strings, the standalone underscore, strings starting with `@`, `$` or `!`, and any text containing a character from U+0000 through U+001F or U+007F (including tab, CR and LF), space, double quote, hash, comma, colon, square brackets or braces. Quote any token that would become another type or a lexical error.
 
-Use ordinary double quotes. Escape backslash, double quote, LF, CR and tab as `\\`, `\"`, `\n`, `\r` and `\t`. Copy other Unicode scalars unchanged. Triple-quoted input becomes ordinary escaped text.
+Use ordinary double quotes. Escape backslash, double quote, LF, CR and tab as `\\`, `\"`, `\n`, `\r` and `\t`. Escape every other character from U+0000 through U+001F, and U+007F, as `\u{hex}` with lowercase hexadecimal digits and no leading zeros: `\u{0}`, `\u{1b}`, `\u{7f}`. Copy other Unicode scalars unchanged, never as `\u{…}`. Canonical output therefore contains no raw control character except the LF that ends each record. Triple-quoted input becomes ordinary escaped text.
 
 ## Limits and verification
 

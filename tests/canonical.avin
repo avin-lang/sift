@@ -22,7 +22,15 @@ expandedRecords()
   val input = "@version 1\n@meta source: app\n@const user Alice\n@schema u = id:int name:string active:bool=true\n@use u\n0x01 $user\n2 Bob false\n@schema\nz: 3 a: x\n4 y"
   golden(input, "active: true id: 1 name: Alice\nactive: false id: 2 name: Bob\n" + "a: x z: 3\na: y z: 4\n")
   assert(!sift.canonicalize("@use unknown\n1").isOk)
-  assertEq(must(sift.canonicalize("@schema u n:int\n@use u\n7", legacyNames = true)), "n: 7\n")
+  assert(!sift.canonicalize("@schema u n:int\n@use u\n7").isOk)
+  assertEq(must(sift.canonicalize("@schema u = n:int\n@use u\n7")), "n: 7\n")
+
+@test("canonical strings spell control characters as lowercase \\u{hex} without leading zeros")
+controlCanonical()
+  golden("x: \"a\\u{0}b\\u{1F}c\\u{7f}\"", "x: \"a\\u{0}b\\u{1f}c\\u{7f}\"\n")
+  golden("x: \"\\u{00000A}\\u{d}\\u{9}\"", "x: \"\\n\\r\\t\"\n")
+  golden("x: \"\\u{41}\\u{e9}\\u{1F600}\"", "x: Aé😀\n")
+  golden("x: \"\\u{20}\"", "x: \" \"\n")
 
 @test("nested objects are ordered inside arrays and tags without moving elements")
 recursiveCanonical()

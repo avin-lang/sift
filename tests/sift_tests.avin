@@ -91,7 +91,7 @@ stream()
 composition()
   val rows = must(
     sift.parse(
-      "@schema base = id:int at:datetime\n@schema event = ...base action:string? count:int=5\n@use event\n1 2026-12-14T19:00:00Z null\n@schema\nname: end"
+      "@schema base = id:int at:timestamp\n@schema event = ...base action:string? count:int=5\n@use event\n1 2026-12-14T19:00:00Z null\n@schema\nname: end"
     )
   )
   assert(rows(0).get("count") == Some(sift.Integer(5)))

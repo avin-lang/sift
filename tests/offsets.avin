@@ -1,0 +1,50 @@
+module tests
+
+import sift
+import sift.Value
+
+private stamp(text: string) -> Result[Value, string]
+  val rows = sift.parse("x: " + text)?
+  Ok(rows(0).get("x").getOrElse(sift.Null))
+
+private offsetError(text: string, message: string)
+  sift.parse("x: " + text) match
+    Ok(_) -> fail("accepted " + text)
+    Err(e) -> if !e.contains(message) then fail("wrong error for " + text + ": " + e)
+
+@test("a timestamp offset is Z or a signed HH:MM")
+offsetForms()
+  val utc = must(stamp("2024-03-01T00:00Z"))
+  assert(stamp("2024-02-29T19:00-05:00") == Ok(utc))
+  assert(stamp("2024-02-29T12:00-12:00") == Ok(utc))
+  assert(stamp("2024-03-01T05:30+05:30") == Ok(utc))
+  assert(stamp("2024-03-01T23:59:00+23:59") == Ok(utc))
+  assert(stamp("2024-02-29T00:01:00-23:59") == Ok(utc))
+  assert(stamp("2024-03-01T00:00:00.000000Z") == Ok(utc))
+
+@test("offsets without a colon, zero offsets with a sign and malformed offsets are errors")
+offsetErrors()
+  offsetError("2024-02-29T12:00+0530", "timestamp offset must be Z or ±HH:MM")
+  offsetError("2024-02-29T12:00-0800", "timestamp offset must be Z or ±HH:MM")
+  offsetError("2024-02-29T12:00+00:00", "a zero timestamp offset is spelled Z")
+  offsetError("2024-02-29T12:00-00:00", "a zero timestamp offset is spelled Z")
+  offsetError("2024-02-29T12:00:00.5+00:00", "a zero timestamp offset is spelled Z")
+  offsetError("2024-02-29T12:00+5:30", "timestamp offset must be Z or ±HH:MM")
+  offsetError("2024-02-29T12:00+05", "timestamp offset must be Z or ±HH:MM")
+  offsetError("2024-02-29T12:00+05:3", "timestamp offset must be Z or ±HH:MM")
+  offsetError("2024-02-29T12:00z", "timestamp offset must be Z or ±HH:MM")
+  offsetError("2024-02-29T12:00", "timestamp offset must be Z or ±HH:MM")
+  offsetError("2024-02-29T12:00+24:00", "timestamp offset out of range")
+  offsetError("2024-02-29T12:00+05:60", "timestamp offset out of range")
+  assert(!sift.parse("2024-02-29T12:30+0530: login").isOk)
+  assert(!sift.parse("2024-02-29T12:30+00:00: login").isOk)
+  assert(!sift.parse("@schema at:timestamp\n2024-02-29T12:30+0530").isOk)
+
+@test("the writer and canonical form spell every timestamp in UTC with Z")
+offsetWriting()
+  val rows = must(sift.parse("x: 2024-02-29T19:00:00.25-05:00 y: 2024-02-29T12:00+05:30"))
+  for canonical in [false, true]
+    val out = must(sift.write(rows, canonical = canonical))
+    assert(out.contains("2024-03-01T00:00:00.25Z"), out)
+    assert(out.contains("2024-02-29T06:30:00Z"), out)
+    assert(must(sift.parse(out)) == rows)

@@ -1,6 +1,6 @@
 # SIFT Lines
 
-**Draft proposal for a stateless SIFT profile** · Suggested extension `.siftl`
+**A stateless profile of SIFT v1** · Suggested extension `.siftl`
 
 Every data line is a complete, self-describing record. A reader can decode any line in isolation and get exactly the same record it would get by reading the entire stream.
 
@@ -95,16 +95,16 @@ Write every record with its keys and a terminating LF. Escape embedded newlines 
 
 To convert full SIFT, decode it in order first. Resolve constants, apply schema defaults and expand positional rows into keyed records. Then write those records independently. This preserves record values. Comments, metadata, schema definitions and original literal spellings are outside the conversion guarantee.
 
-## Proposed Avin API
+## Avin API (planned)
 
-These options are proposed additions. The current default writer already emits self-describing rows. The current full reader accepts stateful input, so successful parsing alone does not validate SIFT Lines.
+The Avin library does not implement these options yet. Its default writer already emits self-describing rows. Its full reader accepts stateful input, so successful parsing alone does not validate SIFT Lines.
 
 ```avin
 val reader = sift.SiftReader(stateless = true)
 val writer = sift.SiftWriter(stateless = true)
 ```
 
-Offer the same profile on `SiftInput`, `parse` and `write`. Reject combinations with running output or legacy schema-name inference. Keep the existing typed codecs and resource limits. A call to `push` in this mode must resolve the supplied line immediately to a record, a blank/comment result or an error. It must never wait for a closing delimiter on another line.
+Offer the same profile on `SiftInput`, `parse` and `write`. Reject combinations with running output. Keep the existing typed codecs and resource limits. A call to `push` in this mode must resolve the supplied line immediately to a record, a blank/comment result or an error. It must never wait for a closing delimiter on another line.
 
 ## Acceptance tests
 

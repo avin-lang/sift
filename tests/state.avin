@@ -5,23 +5,24 @@ import sift.{Value, Field}
 
 private row(s: string) -> Value = must(sift.parse(s))(0)
 
-@test("schema aliases normalize before checking values and defaults")
-aliases()
-  for (alias, canonical, token, bad) in [
-    ("float", "real", "2.5", "2"),
-    ("object", "map", "{n: 1}", "[1]"),
-    ("datetime", "timestamp", "2024-02-29T12:00:00Z", "2024-02-29")
+@test("each type has one spelling: float, object and datetime are unknown types")
+noAliases()
+  for (alias, canonical, token) in [
+    ("float", "real", "2.5"),
+    ("object", "map", "{n: 1}"),
+    ("datetime", "timestamp", "2024-02-29T12:00:00Z")
   ]
     val reader = sift.SiftReader()
-    must(reader.push("@schema x:" + alias + "?=" + token))
-    assertEq(reader.schema(0).kind, canonical)
+    reader.push("@schema x:" + alias + "?=" + token) match
+      Ok(_) -> fail("accepted type " + alias)
+      Err(e) -> assert(e.contains("unknown type " + alias))
+    assert(!reader.push("@schema s = x:" + alias).isOk)
+    assert(!sift.SiftWriter().define([Field("x", alias)]).isOk)
+    must(reader.push("@schema x:" + canonical + "?=" + token))
     assert(must(reader.push("_")).get == row("x: " + token))
     assert(must(reader.push("null")).get == row("x: null"))
-    assert(!reader.push(bad).isOk)
-    assert(!reader.push("@schema x:" + alias + "=" + bad).isOk)
     val writer = sift.SiftWriter()
-    val header = must(writer.define([Field("x", alias)]))
-    assert(!writer.write(row("x: " + bad)).isOk)
+    val header = must(writer.define([Field("x", canonical)]))
     val input = row("x: " + token)
     assert(row(header + must(writer.write(input))) == input)
 

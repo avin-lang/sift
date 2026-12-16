@@ -33,10 +33,12 @@ asSigned[N: Signed](v: Value) -> Result[N, string]
   if big < BigInt(N.MinValue) || big > BigInt(N.MaxValue) then return Err("integer out of range")
   var result = N(0)
   val digits = big.toString()
-  val negative = digits.startsWith("-")
-  for c in digits.stripPrefix("-").charIterator()
-    val d = N.wrap(int(c) - int('0'))
+  val negative = int(digits.byteAt(0)) == int('-')
+  var i = if negative then 1 else 0
+  while i < digits.byteLength
+    val d = N.wrap(int(digits.byteAt(i)) - int('0'))
     result = result *% N.wrap(10) +% d
+    i += 1
   Ok(if negative then N(0) -% result else result)
 
 impl SiftEncoder for i1

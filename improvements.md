@@ -1,20 +1,18 @@
 # SIFT improvements
 
-These recommendations build on the v3 design proposal. The wire conventions still need review before a stable format is published.
+These recommendations concern SIFT v1 and its Avin implementation.
 
 ## Recommended next steps
 
-### 1. Freeze the lexical grammar
+### 1. Keep the lexical grammar stable
 
-Review the [draft EBNF and token resolution rules](grammar.md) before freezing the wire syntax.
-
-Publish a precise grammar for bare words, numeric ranges, dates, offsets, durations, escapes, comments, delimiters and whitespace. Specify how to distinguish a keyed record from a positional row beginning with a timestamp, quoted string or nested value. Define malformed literal handling and when quoting is mandatory.
+The [lexical grammar](grammar.md) specifies bare words, numeric ranges, dates, offsets, durations, escapes, comments, delimiters and whitespace, how a keyed record is distinguished from a positional row, malformed literal handling and when quoting is mandatory.
 
 Protect old data from reinterpretation. Add future specialized values through explicit tags unless a new wire revision deliberately changes token resolution. Test that quoted strings and previously valid bare strings keep their meanings across versions.
 
 ### 2. Define a stateless subset
 
-See the [SIFT Lines proposal](stateless.md) for the wire rules, recovery behavior and acceptance tests.
+See the [SIFT Lines profile](stateless.md) for the wire rules, recovery behavior and acceptance tests.
 
 Specify a profile in which every non-comment physical line is a complete, self-describing UTF-8 record. Allow nested collections and escaped newlines. Exclude multiline literals, implicit positional rows, schema references and constants that depend on earlier lines. A consumer should be able to start at any line, decode it independently and split a file for parallel processing.
 
@@ -30,7 +28,7 @@ The Avin writer implements [canonical serialization](serialization.md) for resol
 
 ### 5. Publish a language-independent conformance suite
 
-Turn every proposal example into a fixture with expected typed values, schema transitions or errors. Include invalid input, ambiguous tokens, omission versus null, overflow, Unicode, multiline strings, chunk boundaries, resource limits and schema composition. Separate portable SIFT cases from Avin-specific tags and adapters. Run the fixtures against a second implementation before declaring the format stable.
+Turn every specification example into a fixture with expected typed values, schema transitions or errors. Include invalid input, ambiguous tokens, omission versus null, overflow, Unicode, multiline strings, chunk boundaries, resource limits and schema composition. Separate portable SIFT cases from Avin-specific tags and adapters. Run the fixtures against a second implementation before declaring the format stable.
 
 ### 6. Benchmark representative workloads
 

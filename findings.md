@@ -14,8 +14,6 @@ Avin represents Duration in signed long microseconds, and its constructors trap 
 
 Instant, Duration and the timestamp parser work at microsecond precision. The reader rejects a seventh fractional timestamp digit instead of rounding it. The writer renders durations in integer microseconds. Higher precision would need a separate wire representation if a future SIFT revision requires it.
 
-The schema naming, omission and version choices are open questions in the SIFT proposal. They are documented in README.md separately from these Avin API limitations.
-
 ## Third-party implementations for tuples and integers
 
 Avin 0.0.54 rejected a generic implementation of SiftEncoder and SiftDecoder for (A, B). The diagnostic reserves implementations covering every tuple of an arity for the core library. The generics specification also reserves blanket implementations for all Integer widths for the core library. Both restrictions prevent deriving codecs for every such field in a third-party library.

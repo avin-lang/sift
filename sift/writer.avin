@@ -9,6 +9,7 @@ private escapeFor(b: int) -> string
   if b == int('\n') then return "\\n"
   if b == int('\r') then return "\\r"
   if b == int('\t') then return "\\t"
+  if isControl(b) then return "\\u{" + hexText(b) + "}"
   ""
 
 // Appends `s` as an ordinary quoted string, copying each run between escapes whole.
@@ -202,7 +203,8 @@ class SiftWriter(val limits: Limits = Limits(), val running: bool = false, val c
       r.out.write(name)
       r.out.write(" =")
     for f in fields
-      if !isName(f.name) || (f.kind != "" && !isName(f.kind)) then return Err("invalid field")
+      if !isName(f.name) then return Err("invalid field")
+      if f.kind != "" && !fieldKinds.contains(f.kind) then return Err("unknown type " + f.kind)
       r.out.write(" ")
       r.out.write(f.name)
       if f.kind != ""
