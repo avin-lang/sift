@@ -11,7 +11,7 @@ In the 204-test run, the probe observed **298 of 300 sampled outcomes (99.3%)**.
 The two missed outcomes illustrate why a report needs source locations.
 
 - In [parser.avin](sift/parser.avin), the quoted-string reader checks for a missing opening quote. Its callers already check for that quote.
-- In [sift.avin](sift/sift.avin), the real-number reader checks whether a successfully parsed value is finite. Avin 0.0.54 already rejects non-finite results, as documented in [findings.md](findings.md).
+- In [sift.avin](sift/sift.avin), the real-number reader checks whether a successfully parsed value is finite. Avin 0.0.54 and later already reject non-finite results.
 
 The probe also exposed missing tests for multiline record limits. Those tests found that the reader could retain fragments after rejecting an oversized record. A coverage report should help developers distinguish such gaps from defensive checks.
 
