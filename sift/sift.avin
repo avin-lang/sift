@@ -1,10 +1,8 @@
 module sift
 
-import avin.time
 import avin.time.Date
 import avin.time.Instant
 import avin.time.Duration
-import avin.regex.Regex
 
 data Value derives Eq
   Null
@@ -40,46 +38,3 @@ impl Value
   get(key: string) -> Option[Value] = self match
     Obj(pairs) -> pairs.find(p -> p.0 == Text(key)).map(p -> p.1)
     _ -> None
-
-private val integerPattern = Regex("[+-]?[0-9]+")
-private val numericPattern = Regex("[+-]?[0-9][0-9.eE+-]*")
-private val isoDate = "[+-]?[0-9]{4,}-[0-9]{2}-[0-9]{2}"
-private val datePrefix = Regex(isoDate + ".*")
-private val clockPrefix = Regex(isoDate + "T[0-9]{2}(:[0-9]{2})?")
-private val offsetPrefix = Regex(isoDate + "T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?[+-][0-9]{2}")
-private val hexPattern = Regex("0x[0-9a-fA-F]+")
-private val decimalPattern = Regex("[+-]?[0-9]+([.][0-9]+)?d")
-private val spanPattern = Regex("[+-]?[0-9]+(us|ms|s|m|h)")
-private val namePattern = Regex("[a-zA-Z_][a-zA-Z_0-9.-]*")
-
-private literal(s: string) -> Result[Value, string]
-  if s == "null" then return Ok(Null)
-  if s == "true" || s == "false" then return Ok(Bool(s == "true"))
-  if s.startsWith("0x")
-    if !hexPattern.matches(s) then return Err("invalid hexadecimal integer")
-    if s.sliceFrom(2).toLongOption(16) is Some(n) then return Ok(Integer(n))
-    return Err("invalid hexadecimal integer")
-  if integerPattern.matches(s)
-    if s.toLongOption() is Some(n) then return Ok(Integer(n))
-    return Err("integer out of range")
-  if decimalPattern.matches(s)
-    if BigDecimal.parse(s.stripSuffix("d")) is Some(d) then return Ok(Decimal(d))
-    return Err("invalid decimal")
-  if spanPattern.matches(s)
-    val units: Vector[(string, long)] = [("us", 1), ("ms", 1000), ("s", 1000000), ("m", 60000000), ("h", 3600000000)]
-    for (suffix, scale) in units
-      if s.endsWith(suffix)
-        if s.stripSuffix(suffix).toLongOption() is Some(n)
-          if n <= long.MaxValue / scale && n >= long.MinValue / scale
-            return Ok(Span(Duration(n * scale)))
-        return Err("duration out of range")
-  if s.byteLength >= 10 && datePrefix.matches(s)
-    if time.parseDate(s) is Ok(d) then return Ok(Day(d))
-    if time.parseTimestamp(s) is Ok(t) then return Ok(Timestamp(t))
-    return Err("invalid date or timestamp")
-  if s.contains(":") then return Err("quote strings containing a colon")
-  if s.toRealOption() is Some(x)
-    if x.isFinite then return Ok(Float(x))
-    return Err("non-finite real")
-  if numericPattern.matches(s) then return Err("invalid or out-of-range number")
-  Ok(Text(s))

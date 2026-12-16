@@ -2,131 +2,299 @@ module sift
 
 import avin.encoding
 
-private quote(s: string) -> string =
-  "\"" + s.replace(
-    "\\",
-    "\\\\"
-  ).replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\""
+// The escape for the byte `b` inside a quoted string, or empty when it is copied as it is.
+private escapeFor(b: int) -> string
+  if b == int('\\') then return "\\\\"
+  if b == int('"') then return "\\\""
+  if b == int('\n') then return "\\n"
+  if b == int('\r') then return "\\r"
+  if b == int('\t') then return "\\t"
+  ""
 
-private spelling(s: string) -> string
-  if s != "_" && namePattern.matches(s) && literal(s) == Ok(Text(s)) then return s
-  quote(s)
+// Appends `s` as an ordinary quoted string, copying each run between escapes whole.
+private writeQuoted(out: StringWriter, s: string)
+  out.write("\"")
+  val n = s.byteLength
+  var run = 0
+  var i = 0
+  while i < n
+    val e = escapeFor(int(s.byteAt(i)))
+    if !e.isEmpty
+      if i > run then out.write(s.slice(run, i))
+      out.write(e)
+      run = i + 1
+    i += 1
+  out.write(if run == 0 then s else s.slice(run, n))
+  out.write("\"")
 
-private members(pairs: Vector[(Value, Value)], depth: int) -> Result[string, string]
-  val parts = Buffer[string]()
-  for (k, v) in pairs
-    if !scalarKey(k) then return Err("invalid map key")
-    parts.addOne(render(k, depth)? + ": " + render(v, depth)?)
-  Ok(parts.mkString(" "))
+// A string as a bare word when that reads back as the same text in every position, else quoted.
+private writeText(out: StringWriter, s: string)
+  if isBare(s) then out.write(s) else writeQuoted(out, s)
 
-private render(v: Value, depth: int, canonical: bool = false) -> Result[string, string]
-  if depth < 0 then return Err("nesting limit exceeded")
-  v match
-    Null -> Ok("null")
-    Bool(b) -> Ok(s"$b")
-    Integer(n) -> Ok(s"$n")
-    Float(x) ->
-      if !x.isFinite then return Err("non-finite real")
-      if canonical then return Ok(canonicalReal(x))
-      val str = x.toString()
-      Ok(if integerPattern.matches(str) then str + ".0" else str)
-    Text(s) -> Ok(if canonical then canonicalText(s) else spelling(s))
-    Decimal(d) -> Ok((if canonical then d.stripTrailingZeros else d).toString() + "d")
-    Day(d) -> Ok(s"$d")
-    Timestamp(t) -> Ok(s"$t")
-    Span(d) -> Ok(s"${d.micros}us")
-    Binary(bytes) -> Ok("b64" + quote(encoding.toBase64(bytes)))
-    SeqValue(items) ->
-      val parts = Buffer[string]()
-      for item in items
-        parts.addOne(render(item, depth - 1, canonical)?)
-      Ok("[" + parts.mkString(" ") + "]")
-    Obj(pairs) ->
-      val body = if canonical then canonicalMembers(pairs, depth - 1)? else members(pairs, depth - 1)?
-      Ok("{" + body + "}")
-    Tagged(name, item) ->
-      if !namePattern.matches(name) then return Err("invalid tag")
-      Ok("!" + name + " " + render(item, depth - 1, canonical)?)
+// The number of values a reader counts for `v`: the value itself and everything nested in it.
+private expandedSize(v: Value) -> int = v match
+  Obj(entries) ->
+    var n = 1
+    for (k, x) in entries
+      n += expandedSize(k) + expandedSize(x)
+    n
+  SeqValue(items) ->
+    var n = 1
+    for x in items
+      n += expandedSize(x)
+    n
+  Tagged(_, x) -> 1 + expandedSize(x)
+  _ -> 1
+
+// Renders one line into `out`, refusing exactly what a reader would refuse on reading it back:
+// nesting, field, binary and expansion limits, duplicate and structural keys, non-finite reals and
+// invalid tag names. Depths count as the reader counts them, the values of a record at depth 0.
+private class Render(var out: StringWriter, val limits: Limits, val canonical: bool)
+  private val start = out.length
+  private var count = 0
+
+  // Counts `n` values against the expansion limit of the line.
+  charge(n: int) -> Result[unit, string]
+    count += n
+    if count > limits.expandedValues then Err("expanded value limit exceeded") else Ok(())
+
+  value(v: Value, depth: int) -> Result[unit, string]
+    if depth > limits.depth then return Err("nesting limit exceeded")
+    charge(1)?
+    v match
+      Null -> out.write("null")
+      Bool(b) -> out.write(if b then "true" else "false")
+      Integer(n) -> out.writeInt(n)
+      Float(x) ->
+        if !x.isFinite then return Err("non-finite real")
+        out.write(realText(x, canonical))
+      Text(s) -> writeText(out, s)
+      Decimal(d) ->
+        out.write((if canonical then d.stripTrailingZeros else d).toString())
+        out.write("d")
+      Day(d) -> out.write(d.toString())
+      Timestamp(t) -> out.write(t.toString())
+      Span(d) ->
+        out.writeInt(d.micros)
+        out.write("us")
+      Binary(bytes) ->
+        if bytes.length > limits.binaryBytes then return Err("binary limit exceeded")
+        out.write("b64\"")
+        out.write(encoding.toBase64(bytes))
+        out.write("\"")
+      SeqValue(items) ->
+        if depth >= limits.depth then return Err("nesting limit exceeded")
+        out.write("[")
+        var first = true
+        for item in items
+          if !first then out.write(" ")
+          first = false
+          value(item, depth + 1)?
+        out.write("]")
+      Obj(pairs) ->
+        if depth >= limits.depth then return Err("nesting limit exceeded")
+        out.write("{")
+        members(pairs, depth + 1)?
+        out.write("}")
+      Tagged(name, item) ->
+        if !isName(name) then return Err("invalid tag")
+        out.write("!")
+        out.write(name)
+        out.write(" ")
+        value(item, depth + 1)?
+    Ok(())
+
+  // `key: value` pairs separated by spaces, in their own order, or sorted in canonical mode.
+  members(pairs: Vector[(Value, Value)], depth: int) -> Result[unit, string]
+    if pairs.length > limits.fields then return Err("field limit exceeded")
+    if canonical then return sortedMembers(pairs, depth)
+    var i = 0
+    for (k, v) in pairs
+      if !scalarKey(k) then return Err("invalid map key")
+      var j = 0
+      while j < i
+        if pairs(j).0 == k then return Err("duplicate key")
+        j += 1
+      if i > 0 then out.write(" ")
+      value(k, depth)?
+      out.write(": ")
+      value(v, depth)?
+      i += 1
+    Ok(())
+
+  // Each member is rendered on its own, then all are written in canonical key order. Keys are
+  // compared by their canonical spelling, so two keys that spell alike are duplicates.
+  private sortedMembers(pairs: Vector[(Value, Value)], depth: int) -> Result[unit, string]
+    val fields = Buffer[(string, string)]()
+    for (k, v) in pairs
+      if !scalarKey(k) then return Err("invalid map key")
+      val key = piece(k, depth)?
+      fields.addOne((orderKey(k, key), key + ": " + piece(v, depth)?))
+    val sorted = fields.toVector.sortBy(p -> p.0)
+    var i = 0
+    while i < sorted.length
+      if i > 0
+        if sorted(i - 1).0 == sorted(i).0 then return Err("duplicate key")
+        out.write(" ")
+      out.write(sorted(i).1)
+      i += 1
+    Ok(())
+
+  // `v` rendered alone, still counted against the line's limits.
+  private piece(v: Value, depth: int) -> Result[string, string]
+    val line = out
+    out = StringWriter()
+    val rendered = value(v, depth)
+    val text = out.text
+    out = line
+    rendered?
+    Ok(text)
+
+  // Ends the line with LF once its length is within the record limit.
+  finish() -> Result[unit, string]
+    if limits.recordBytes < 0 || out.length - start > limits.recordBytes then return Err("record too large")
+    out.write("\n")
+    Ok(())
 
 // Each successful call returns one complete line including its LF.
 class SiftWriter(val limits: Limits = Limits(), val running: bool = false, val canonical: bool = false)
+  // Tracks directives and the layout as a reader of the output would. Directive lines are read
+  // back through it; data lines update it directly, since the renderer applies the reader's limits.
   private val state = SiftReader(limits)
 
   schema -> Vector[Field] = state.schema
 
-  private emit(line: string) -> Result[string, string]
+  private emit(r: Render) -> Result[string, string]
     if canonical then return Err("canonical output cannot contain directives")
+    val line = r.out.text
     state.push(line)?
     Ok(line + "\n")
 
-  version() -> Result[string, string] = emit("@version 1")
+  private directiveLine(head: string) -> Render
+    val out = StringWriter()
+    out.write(head)
+    Render(out, limits, false)
+
+  version() -> Result[string, string] = emit(directiveLine("@version 1"))
 
   metadata(v: Value) -> Result[string, string] = v match
-    Obj(pairs) -> emit("@meta " + members(pairs, limits.depth)?)
+    Obj(pairs) ->
+      val r = directiveLine("@meta ")
+      r.members(pairs, 0)?
+      emit(r)
     _ -> Err("expected metadata object")
 
   constant(name: string, v: Value) -> Result[string, string]
-    if !namePattern.matches(name) then return Err("invalid constant name")
-    emit("@const " + name + " " + render(v, limits.depth)?)
+    if !isName(name) then return Err("invalid constant name")
+    val r = directiveLine("@const " + name + " ")
+    r.value(v, 0)?
+    emit(r)
 
   use(name: string) -> Result[string, string]
-    if !namePattern.matches(name) then return Err("invalid schema name")
-    emit("@use " + name)
+    if !isName(name) then return Err("invalid schema name")
+    emit(directiveLine("@use " + name))
 
   define(fields: Vector[Field], name: string = "") -> Result[string, string]
-    if name != "" && !namePattern.matches(name) then return Err("invalid schema name")
-    val parts = Buffer[string]()
-    parts.addOne("@schema")
+    if name != "" && !isName(name) then return Err("invalid schema name")
+    val r = directiveLine("@schema")
     if name != ""
-      parts.addOne(name)
-      parts.addOne("=")
+      r.out.write(" ")
+      r.out.write(name)
+      r.out.write(" =")
     for f in fields
-      if !namePattern.matches(f.name) || (f.kind != "" && !namePattern.matches(f.kind)) then return Err("invalid field")
-      var token = f.name
-      if f.kind != "" then token += ":" + f.kind
-      if f.nullable then token += "?"
-      if f.fallback is Some(v) then token += "=" + render(v, limits.depth)?
-      parts.addOne(token)
-    emit(parts.mkString(" "))
-
-  private sameOrder(pairs: Vector[(Value, Value)], cols: Vector[Field]) -> bool
-    if pairs.length != cols.length then return false
-    var i = 0
-    for f in cols
-      if pairs(i).0 != Text(f.name) then return false
-      i += 1
-    true
+      if !isName(f.name) || (f.kind != "" && !isName(f.kind)) then return Err("invalid field")
+      r.out.write(" ")
+      r.out.write(f.name)
+      if f.kind != ""
+        r.out.write(":")
+        r.out.write(f.kind)
+      if f.nullable then r.out.write("?")
+      if f.fallback is Some(v)
+        r.out.write("=")
+        r.value(v, 0)?
+    emit(r)
 
   write(v: Value, checkpoint: bool = false) -> Result[string, string]
-    if v is Obj(pairs)
-      if canonical
-        if running then return Err("canonical and running modes are incompatible")
-        val line = if pairs.isEmpty then "{}" else canonicalMembers(pairs, limits.depth)?
-        // Validate duplicates and configured limits without retaining an inferred layout.
-        SiftReader(limits).push(line)?
-        return Ok(line + "\n")
-      val cols = state.schema
-      if checkpoint && !state.running && !cols.isEmpty then return Err("clear the explicit schema before a checkpoint")
-      val describe = state.running && (!running || checkpoint || !sameOrder(pairs, cols))
-      if cols.isEmpty || describe
-        if pairs.isEmpty then return emit("{}")
-        return emit(members(pairs, limits.depth)?)
-      val parts = Buffer[string]()
-      if state.running
-        for (_, item) in pairs
-          parts.addOne(render(item, limits.depth)?)
-        // A standalone {} is an empty record. Keep a sole empty map keyed.
-        if parts.length == 1 && parts(0) == "{}" then return emit(members(pairs, limits.depth)?)
-        return emit(parts.mkString(" "))
-      var used = 0
-      for f in cols
-        if v.get(f.name) is Some(item)
-          used += 1
-          parts.addOne(render(item, limits.depth)?)
-        else parts.addOne("_")
-      if used != pairs.length then return Err("unexpected or duplicate field")
-      return emit(parts.mkString(" "))
-    Err("expected record object")
+    val out = StringWriter()
+    writeInto(out, v, checkpoint)?
+    Ok(out.text)
+
+  // Appends the line for the record `v`, with its LF, to `out`. On an error `out` may hold part of
+  // the line, and the layout is unchanged.
+  writeInto(out: StringWriter, v: Value, checkpoint: bool = false) -> Result[unit, string] = v match
+    Obj(pairs) -> record(Render(out, limits, canonical), v, pairs, checkpoint)
+    _ -> Err("expected record object")
+
+  private record(r: Render, v: Value, pairs: Vector[(Value, Value)], checkpoint: bool) -> Result[unit, string]
+    val out = r.out
+    if canonical
+      if running then return Err("canonical and running modes are incompatible")
+      if pairs.isEmpty then out.write("{}") else r.members(pairs, 0)?
+      return r.finish()
+    val cols = state.schema
+    val inferred = state.running
+    if checkpoint && !inferred && !cols.isEmpty then return Err("clear the explicit schema before a checkpoint")
+    if cols.isEmpty || (inferred && (!running || checkpoint))
+      return keyed(r, v, pairs)
+    if inferred
+      // A sole empty map stays keyed, since a standalone {} is an empty record.
+      val soleEmpty = pairs.length == 1 && pairs(0).1 == Obj(Vector.empty[(Value, Value)]())
+      if soleEmpty then return keyed(r, v, pairs)
+      if widened(pairs, cols) is Some(next)
+        positional(r, pairs.map(p -> p.1))?
+        state.restoreLayout(next, true)
+        return Ok(())
+      return keyed(r, v, pairs)
+    explicit(r, v, pairs, cols)
+
+  // A self-describing record, which also replaces the running layout as a reader infers it.
+  private keyed(r: Render, v: Value, pairs: Vector[(Value, Value)]) -> Result[unit, string]
+    if pairs.isEmpty then r.out.write("{}") else r.members(pairs, 0)?
+    r.finish()?
+    val next = if pairs.isEmpty then Vector.empty[Field]() else infer(v)
+    state.restoreLayout(next, !next.isEmpty)
+    Ok(())
+
+  private positional(r: Render, items: Vector[Value]) -> Result[unit, string]
+    var first = true
+    for item in items
+      if !first then r.out.write(" ")
+      first = false
+      r.value(item, 0)?
+    r.finish()
+
+  // The running layout after a positional row of `pairs`, or None when the row's names or order
+  // differ from `cols` or a value does not fit its widened field.
+  private widened(pairs: Vector[(Value, Value)], cols: Vector[Field]) -> Option[Vector[Field]]
+    if pairs.length != cols.length then return None
+    val next = Buffer[Field]()
+    var i = 0
+    for f in cols
+      val item = pairs(i).1
+      if !(pairs(i).0 is Text(name) && name == f.name) then return None
+      val field = f.widen(item)
+      if !field.check(item).isOk then return None
+      next.addOne(field)
+      i += 1
+    Some(next.toVector)
+
+  // A row under an explicit schema: every field in declaration order, `_` for an absent field with
+  // a default, and each value checked against its field.
+  private explicit(r: Render, v: Value, pairs: Vector[(Value, Value)], cols: Vector[Field]) -> Result[unit, string]
+    var used = 0
+    var first = true
+    for f in cols
+      if !first then r.out.write(" ")
+      first = false
+      if v.get(f.name) is Some(item)
+        used += 1
+        r.value(f.check(item)?, 0)?
+      elif f.fallback is Some(d)
+        r.charge(expandedSize(d))?
+        r.out.write("_")
+      else return Err("missing field " + f.name)
+    if used != pairs.length then return Err("unexpected or duplicate field")
+    r.finish()
 
 write(
     rows: Vector[Value],
@@ -135,8 +303,8 @@ write(
     canonical: bool = false
 ) -> Result[string, string]
   if running && canonical then return Err("canonical and running modes are incompatible")
-  val out = SiftWriter(limits, running, canonical)
-  val lines = Buffer[string]()
+  val writer = SiftWriter(limits, running, canonical)
+  val out = StringWriter()
   for row in rows
-    lines.addOne(out.write(row)?)
-  Ok(lines.mkString(""))
+    writer.writeInto(out, row)?
+  Ok(out.text)

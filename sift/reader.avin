@@ -18,6 +18,8 @@ private inferredKind(v: Value) -> string = v match
   Float(_) -> "number"
   _ -> v.kind
 
+// The running layout a keyed record establishes: its string keys in order with their inferred
+// kinds, or no layout when any key is not a string.
 private infer(row: Value) -> Vector[Field]
   val fields = Buffer[Field]()
   if row is Obj(entries)
@@ -26,23 +28,38 @@ private infer(row: Value) -> Vector[Field]
       else return Vector.empty[Field]()
   fields.toVector
 
+private val fieldKinds: Vector[string] = [
+  "null", "number", "int", "real", "string", "bool", "date", "timestamp", "duration", "binary", "decimal", "array",
+  "map", "tag"
+]
+
 private column(c: Cursor, token: string) -> Result[Field, string]
   val parts = token.stripSuffix("?").split(":")
-  if parts.length > 2 || !namePattern.matches(parts(0)) then return Err("invalid field " + token)
+  if parts.length > 2 || !isName(parts(0)) then return Err("invalid field " + token)
   val id = if parts.length == 2 then parts(1) else ""
   val kind = id match
     "datetime" -> "timestamp"
     "float" -> "real"
     "object" -> "map"
     _ -> id
-  if parts.length == 2 && ![
-    "null", "number", "int", "real", "string", "bool", "date", "timestamp", "duration", "binary", "decimal", "array",
-    "map", "tag"
-  ].contains(kind)
-    return Err("unknown type " + id)
+  if parts.length == 2 && !fieldKinds.contains(kind) then return Err("unknown type " + id)
   val f = Field(parts(0), kind, token.endsWith("?"))
-  if !c.eat("=") then return Ok(f)
+  if !c.eat('=') then return Ok(f)
   Ok(Field(f.name, kind, f.nullable, Some(f.check(c.read()?)?)))
+
+// "line L, column C: message" for an error at byte offset `at` of `src`, where the record starting at
+// offset `start` begins on line `first`. Columns count bytes from 1.
+private located(src: string, start: int, first: int, at: int, message: string) -> string
+  var line = first
+  var lineStart = start
+  val stop = if at < src.byteLength then at else src.byteLength
+  var i = start
+  while i < stop
+    if int(src.byteAt(i)) == int('\n')
+      line += 1
+      lineStart = i + 1
+    i += 1
+  s"line $line, column ${at - lineStart + 1}: $message"
 
 class SiftReader(val limits: Limits = Limits(), val legacyNames: bool = false)
   private var constants = Map.empty[string, Value]()
@@ -50,8 +67,10 @@ class SiftReader(val limits: Limits = Limits(), val legacyNames: bool = false)
   private var implicitLayout = false
   private var active = Vector.empty[Field]()
   private var info = Obj(Vector.empty[(Value, Value)]())
+  // Physical lines of a record whose triple-quoted string is still open, and their bytes with LFs.
   private val pending = Buffer[string]()
   private var buffered = 0
+  private var firstLine = 0
   private var line = 0
 
   metadata -> Value = info
@@ -71,13 +90,13 @@ class SiftReader(val limits: Limits = Limits(), val legacyNames: bool = false)
     if first == "@-" && separated then return Ok("")
     if first.startsWith("@")
       val id = first.stripPrefix("@")
-      if !namePattern.matches(id) || !separated then return Err("invalid schema name")
+      if !isName(id) || !separated then return Err("invalid schema name")
       return Ok(id)
-    if separated && c.eat("=")
-      if !namePattern.matches(first) then return Err("invalid schema name")
+    if separated && c.eat('=')
+      if !isName(first) then return Err("invalid schema name")
       if !c.space() then return Err("expected space after schema =")
       return Ok(first)
-    if legacyNames && separated && namePattern.matches(first) && (c.at("...") || looksTyped(c))
+    if legacyNames && separated && isName(first) && (c.at('.') && c.peek(1, '.') && c.peek(2, '.') || looksTyped(c))
       return Ok(first)
     c.pos = start
     Ok("")
@@ -120,12 +139,13 @@ class SiftReader(val limits: Limits = Limits(), val legacyNames: bool = false)
     val name = c.word()
     if !c.space() && !c.end then return Err("expected space after name")
     if op == "@const"
-      if !namePattern.matches(name) || constants.contains(name) then return Err("invalid or duplicate constant")
+      if !isName(name) || constants.contains(name) then return Err("invalid or duplicate constant")
       if constants.size >= limits.definitions then return Err("constant limit exceeded")
       val v = c.read()?
       c.space()
       if !c.end then return Err("extra constant input")
       constants = constants.updated(name, v)
+      c.constants = constants
       return Ok(())
     if !c.end then return Err("unexpected directive input")
     if op == "@version" && name == "1" then return Ok(())
@@ -137,14 +157,16 @@ class SiftReader(val limits: Limits = Limits(), val legacyNames: bool = false)
       return Err("unknown schema " + name)
     Err("unknown directive or unsupported version")
 
+  // One logical record from the start of a line. The cursor ends at the record's LF, a comment or
+  // the end of the text. A directive, blank line or comment yields None.
   private record(c: Cursor) -> Result[Option[Value], string]
     c.space()
     if c.end then return Ok(None)
-    if c.at("@")
+    if c.at('@')
       directive(c)?
       return Ok(None)
     if active.isEmpty || implicitLayout
-      if c.at("{}")
+      if c.at('{') && c.peek(1, '}')
         val start = c.pos
         c.pos += 2
         c.space()
@@ -153,7 +175,7 @@ class SiftReader(val limits: Limits = Limits(), val legacyNames: bool = false)
           implicitLayout = false
           return Ok(Some(Obj(Vector.empty[(Value, Value)]())))
         c.pos = start
-      if active.isEmpty || c.startsFields()?
+      if active.isEmpty || c.startsFields()
         val row = c.fields(0, false)?
         active = infer(row)
         implicitLayout = !active.isEmpty
@@ -162,10 +184,7 @@ class SiftReader(val limits: Limits = Limits(), val legacyNames: bool = false)
     // Commit inferred types only after the complete positional row passes validation.
     val nextFields = Buffer[Field]()
     for f in active
-      val start = c.pos
-      val omitted = c.end || c.word() == "_"
-      c.pos = start
-      if omitted
+      if c.omitted
         if !c.end then c.pos += 1
         if f.fallback is Some(v)
           c.charge(v, 0)?
@@ -181,6 +200,13 @@ class SiftReader(val limits: Limits = Limits(), val legacyNames: bool = false)
     if implicitLayout then active = nextFields.toVector
     Ok(Some(Obj(pairs.toVector)))
 
+  // `record`, then past a trailing comment, so the cursor stands at the LF or the end of the text.
+  private nextRecord(c: Cursor) -> Result[Option[Value], string]
+    c.startRecord()
+    val v = record(c)?
+    c.skipComment()
+    Ok(v)
+
   private oversized() -> Result[Option[Value], string]
     pending.clear()
     buffered = 0
@@ -190,28 +216,61 @@ class SiftReader(val limits: Limits = Limits(), val legacyNames: bool = false)
   push(part: string) -> Result[Option[Value], string]
     if part.contains("\n") then return Err("push expects one physical line without LF")
     line += 1
+    if pending.isEmpty then firstLine = line
     if limits.recordBytes < 0 || part.byteLength > limits.recordBytes - buffered then return oversized()
     if buffered > 0 && !part.contains("\"\"\"")
       if part.byteLength == limits.recordBytes - buffered then return oversized()
       pending.addOne(part)
       buffered += part.byteLength + 1
       return Ok(None)
-    pending.addOne(part)
-    val raw = pending.mkString("\n")
-    pending.clear()
+    var raw = part
+    if !pending.isEmpty
+      pending.addOne(part)
+      raw = pending.mkString("\n")
+      pending.clear()
     buffered = 0
     val c = Cursor(raw, limits, constants)
-    record(c) match
-      Err("unfinished multiline string") ->
+    nextRecord(c) match
+      Err(e) ->
+        if !c.unfinished then return Err(located(raw, 0, firstLine, c.pos, e))
         if raw.byteLength >= limits.recordBytes then return oversized()
         pending.addOne(raw)
         buffered = raw.byteLength + 1
         Ok(None)
-      Err(e) -> Err(s"line $line, record byte ${c.pos + 1}: $e")
       Ok(v) -> Ok(v)
 
   finish() -> Result[unit, string] =
     if buffered == 0 then Ok(()) else Err(s"line $line: unfinished multiline string")
+
+  // Reads every record of a complete text in one pass, continuing from this reader's directive and
+  // layout state. A record may span lines only inside a triple-quoted string.
+  readAll(text: string) -> Result[Vector[Value], string]
+    if buffered > 0 then return Err(s"line $line: unfinished multiline string")
+    val rows = Buffer[Value]()
+    val size = text.byteLength
+    val c = Cursor(text, limits, constants)
+    while c.pos < size
+      val start = c.pos
+      line += 1
+      val lf = text.indexOf("\n", start)
+      val lineEnd = if lf < 0 then size else lf
+      if limits.recordBytes < 0 || lineEnd - start > limits.recordBytes then return Err(s"line $line: record too large")
+      nextRecord(c) match
+        Err(e) ->
+          if c.unfinished
+            if size - start > limits.recordBytes then return Err(s"line $line: record too large")
+            return Err(located(text, start, line, size, "unfinished multiline string"))
+          return Err(located(text, start, line, c.pos, e))
+        Ok(v) ->
+          if c.pos > lineEnd
+            if c.pos - start > limits.recordBytes then return Err(s"line $line: record too large")
+            var i = lineEnd
+            while i < c.pos
+              if int(text.byteAt(i)) == int('\n') then line += 1
+              i += 1
+          if v is Some(row) then rows.addOne(row)
+      if c.pos < size then c.pos += 1
+    Ok(rows.toVector)
 
 private looksTyped(c: Cursor) -> bool
   val start = c.pos
@@ -219,10 +278,5 @@ private looksTyped(c: Cursor) -> bool
   c.pos = start
   token.contains(":")
 
-parse(text: string, limits: Limits = Limits(), legacyNames: bool = false) -> Result[Vector[Value], string]
-  val reader = SiftReader(limits, legacyNames)
-  val rows = Buffer[Value]()
-  for part in text.split("\n")
-    if reader.push(part)? is Some(v) then rows.addOne(v)
-  reader.finish()?
-  Ok(rows.toVector)
+parse(text: string, limits: Limits = Limits(), legacyNames: bool = false) -> Result[Vector[Value], string] =
+  SiftReader(limits, legacyNames).readAll(text)

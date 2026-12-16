@@ -11,9 +11,19 @@ data Limits(
     expandedValues: int = 100000
 )
 
-private class Cursor(val src: string, val limits: Limits, val constants: Map[string, Value])
+// A single forward pass over the bytes of `src` from `pos`. A logical record ends at an LF outside
+// triple quotes, at a `#` outside a string, or at the end of the text; `end` answers whether the
+// cursor stands there. Scanning never backtracks except for the bounded key lookahead of
+// `startsFields`.
+private class Cursor(val src: string, val limits: Limits, var constants: Map[string, Value])
   var pos = 0
+  private val size = src.byteLength
   private var remaining = limits.expandedValues
+  // Set when the text ends inside a triple-quoted string, which a later line may still close.
+  var unfinished = false
+
+  // Starts the expansion budget of a new record.
+  startRecord() = remaining = limits.expandedValues
 
   // References share a tree in memory, but a consumer can visit every occurrence.
   charge(v: Value, depth: int) -> Result[unit, string]
@@ -34,122 +44,197 @@ private class Cursor(val src: string, val limits: Limits, val constants: Map[str
       _ -> ()
     Ok(())
 
-  at(s: string) -> bool = src.startsWith(s, pos)
+  // Whether the byte at the cursor is `c`.
+  at(c: char) -> bool = pos < size && int(src.byteAt(pos)) == int(c)
 
-  eat(s: string) -> bool
-    if !at(s) then return false
-    pos += s.byteLength
+  // Whether the byte `ahead` places past the cursor is `c`.
+  peek(ahead: int, c: char) -> bool = pos + ahead < size && int(src.byteAt(pos + ahead)) == int(c)
+
+  // Whether a triple quote starts at the cursor.
+  atTriple -> bool = at('"') && peek(1, '"') && peek(2, '"')
+
+  // Whether a binary literal `b64"` starts at the cursor.
+  atBinary -> bool = at('b') && peek(1, '6') && peek(2, '4') && peek(3, '"')
+
+  eat(c: char) -> bool
+    if !at(c) then return false
+    pos += 1
     true
 
+  // Skips separators, answering whether there were any.
   space() -> bool
     val start = pos
-    while eat(" ") || eat("\t") || eat("\r")
-      ()
+    while pos < size && byteClass(src, pos) == SeparatorByte
+      pos += 1
     pos > start
 
-  end -> bool = pos == src.byteLength || at("#")
+  end -> bool = pos == size || at('\n') || at('#')
+
+  // Moves past a comment to the LF or the end of the text.
+  skipComment()
+    if !at('#') then return
+    val lf = src.indexOf("\n", pos)
+    pos = if lf < 0 then size else lf
+
+  // Moves past the longest bare word at the cursor and answers where it began. In key position a
+  // colon ends the word, except the clock and offset colons inside a timestamp; in a schema
+  // declaration `=` ends it as well.
+  scanWord(key: bool = false, schema: bool = false) -> int
+    val start = pos
+    while pos < size
+      val k = byteClass(src, pos)
+      if k == ColonByte
+        if key && !clockColon(src, start, pos) then break
+      elif k != WordByte then break
+      elif schema && at('=') then break
+      pos += 1
+    start
 
   word(key: bool = false, schema: bool = false) -> string
-    val start = pos
-    while !end && !at(" ") && !at(
-      "\t"
-    ) && !at("\r") && !at("[") && !at("]") && !at("{") && !at("}") && !at("\"") && !at(",") && !at("\n")
-      if key && at(":")
-        // The separators inside an ISO timestamp belong to the key.
-        if pos - start < 13 then break
-        val prefix = src.slice(start, pos)
-        if !clockPrefix.matches(prefix) && !offsetPrefix.matches(prefix) then break
-      if schema && at("=") then break
-      pos += 1
+    val start = scanWord(key, schema)
     src.slice(start, pos)
 
-  // Look only at the first key token. Colons in strings, timestamps and nested
-  // objects do not mark a new layout. Do not charge the value budget twice.
-  startsFields() -> Result[bool, string]
-    if at("{") || at("[") || at("!") then return Ok(false)
-    val start = pos
-    if at("b64\"") then pos += 3
-    if at("\"") then quoted()?
-    else word(true)
-    space()
-    val found = at(":")
-    pos = start
-    Ok(found)
+  // Whether the slot at the cursor is omitted: the record has ended or a bare `_` stands alone.
+  omitted -> bool =
+    end || (at('_') && (pos + 1 == size || byteClass(src, pos + 1) != WordByte && byteClass(src, pos + 1) != ColonByte))
 
+  // Look only at the first key token. Colons in strings, timestamps and nested objects do not mark
+  // a new layout. The lookahead decodes nothing and charges nothing.
+  startsFields() -> bool
+    if at('{') || at('[') || at('!') then return false
+    val start = pos
+    if atBinary then pos += 3
+    if at('"')
+      if !skipQuoted()
+        pos = start
+        return false
+    else scanWord(true)
+    space()
+    val found = at(':')
+    pos = start
+    found
+
+  // Moves past a quoted string without decoding it, answering whether it is well formed.
+  private skipQuoted() -> bool
+    if atTriple
+      val close = src.indexOf("\"\"\"", pos + 3)
+      if close < 0 then return false
+      pos = close + 3
+      return true
+    pos += 1
+    while pos < size
+      val b = int(src.byteAt(pos))
+      if b == int('"')
+        pos += 1
+        return true
+      if b == int('\n') || b == int('\r') then return false
+      pos += if b == int('\\') then 2 else 1
+    false
+
+  // A quoted or triple-quoted string at the cursor, decoded. A string without escapes is one slice.
   quoted() -> Result[string, string]
-    if eat("\"\"\"")
-      val start = pos
-      while pos < src.byteLength && !at("\"\"\"")
+    if atTriple
+      val close = src.indexOf("\"\"\"", pos + 3)
+      if close < 0
+        unfinished = true
+        return Err("unfinished multiline string")
+      val text = src.slice(pos + 3, close)
+      pos = close + 3
+      return Ok(text)
+    if !eat('"') then return Err("expected quote")
+    val start = pos
+    var out: Option[StringWriter] = None
+    var run = start
+    while pos < size
+      val b = int(src.byteAt(pos))
+      if b == int('"')
+        val last = src.slice(run, pos)
         pos += 1
-      val stop = pos
-      if !eat("\"\"\"") then return Err("unfinished multiline string")
-      return Ok(src.slice(start, stop))
-    if !eat("\"") then return Err("expected quote")
-    val parts = Buffer[string]()
-    while pos < src.byteLength
-      val start = pos
-      while pos < src.byteLength && !at("\"") && !at("\\") && !at("\n") && !at("\r")
-        pos += 1
-      parts.addOne(src.slice(start, pos))
-      if eat("\"") then return Ok(parts.mkString(""))
-      if !eat("\\") then return Err("unterminated string")
-      if eat("n") then parts.addOne("\n")
-      else if eat("t") then parts.addOne("\t")
-      else if eat("r") then parts.addOne("\r")
-      else if eat("\"") then parts.addOne("\"")
-      else if eat("\\") then parts.addOne("\\")
-      else return Err("unknown escape")
+        if out is Some(w)
+          w.write(last)
+          return Ok(w.text)
+        return Ok(last)
+      if b == int('\n') || b == int('\r') then return Err("unterminated string")
+      if b == int('\\')
+        if pos + 1 >= size then return Err("unterminated string")
+        val decoded = escaped(int(src.byteAt(pos + 1)))
+        if decoded.isEmpty then return Err("unknown escape")
+        val w = out.getOrElse(StringWriter())
+        out = Some(w)
+        w.write(src.slice(run, pos))
+        w.write(decoded)
+        pos += 2
+        run = pos
+      else pos += 1
     Err("unterminated string")
 
   read(depth: int = 0, key: bool = false) -> Result[Value, string]
     if depth > limits.depth then return Err("nesting limit exceeded")
-    if !at("$")
-      if remaining <= 0 then return Err("expanded value limit exceeded")
-      remaining -= 1
-    if at("\"") then return Ok(Text(quoted()?))
-    if at("b64\"")
-      pos += 3
-      val bytes = encoding.fromBase64(quoted()?).mapErr(e -> "invalid base64")?
-      if bytes.length > limits.binaryBytes then return Err("binary limit exceeded")
-      return Ok(Binary(bytes))
-    if eat("$")
+    if eat('$')
       val name = word(key)
       if constants.get(name) is Some(v)
         charge(v, depth)?
         return Ok(v)
       return Err("unknown constant " + name)
-    if eat("!")
+    if remaining <= 0 then return Err("expanded value limit exceeded")
+    remaining -= 1
+    if at('"') then return Ok(Text(quoted()?))
+    if atBinary
+      pos += 3
+      // Binary takes only the single-line quoted form, without escapes that matter: an escape
+      // decodes to a character outside the Base64 alphabet.
+      if atTriple then return Err("invalid base64")
+      val bytes = encoding.fromBase64(quoted()?).mapErr(e -> "invalid base64")?
+      if bytes.length > limits.binaryBytes then return Err("binary limit exceeded")
+      return Ok(Binary(bytes))
+    if eat('!')
       val name = word(true)
-      if !namePattern.matches(name) || !space() then return Err("invalid tag")
+      if !isName(name) || !space() then return Err("invalid tag")
       return Ok(Tagged(name, read(depth + 1)?))
-    if depth >= limits.depth && (at("{") || at("[")) then return Err("nesting limit exceeded")
-    if eat("{") then return fields(depth + 1, true)
-    if eat("[")
+    if depth >= limits.depth && (at('{') || at('[')) then return Err("nesting limit exceeded")
+    if eat('{') then return fields(depth + 1, true)
+    if eat('[')
       val items = Buffer[Value]()
       space()
-      while !eat("]")
+      while !eat(']')
         items.addOne(read(depth + 1)?)
-        if !space() && !at("]") then return Err("expected space or ]")
+        if !space() && !at(']') then return Err("expected space or ]")
       return Ok(SeqValue(items.toVector))
-    val token = word(key)
-    if token == "" then return Err("expected value")
-    literal(token)
+    val start = scanWord(key)
+    if pos == start then return Err("expected value")
+    literal(src, start, pos)
 
   fields(depth: int, nested: bool) -> Result[Value, string]
     val pairs = Buffer[(Value, Value)]()
     space()
-    while !end && !(nested && at("}"))
+    while !end && !(nested && at('}'))
       if pairs.length >= limits.fields then return Err("field limit exceeded")
       val k = read(depth, true)?
       if !scalarKey(k) then return Err("expected scalar key")
-      if pairs.exists(p -> p.0 == k) then return Err("duplicate key")
+      if hasKey(pairs, k) then return Err("duplicate key")
       space()
-      if !eat(":") then return Err("expected colon")
+      if !eat(':') then return Err("expected colon")
       space()
       pairs.addOne((k, read(depth)?))
-      if !space() && !end && !(nested && at("}")) then return Err("expected field separator")
-    if nested && !eat("}") then return Err("expected }")
+      if !space() && !end && !(nested && at('}')) then return Err("expected field separator")
+    if nested && !eat('}') then return Err("expected }")
     Ok(Obj(pairs.toVector))
+
+// The character an escape `\` + `e` stands for, or empty for an unknown escape.
+private escaped(e: int) -> string
+  if e == int('n') then return "\n"
+  if e == int('t') then return "\t"
+  if e == int('r') then return "\r"
+  if e == int('"') then return "\""
+  if e == int('\\') then return "\\"
+  ""
+
+private hasKey(pairs: Buffer[(Value, Value)], k: Value) -> bool
+  var i = 0
+  while i < pairs.length
+    if pairs(i).0 == k then return true
+    i += 1
+  false
 
 private scalarKey(v: Value) -> bool = v match
   Obj(_) -> false

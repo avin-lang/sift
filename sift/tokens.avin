@@ -1,0 +1,285 @@
+module sift
+
+import avin.time
+
+// Byte classes of the lexical grammar. Every delimiter is ASCII, so no byte of a multibyte UTF-8
+// character is ever a delimiter, and text sliced at a delimiter always holds whole characters.
+private val WordByte = 0
+// Space, tab and CR separate tokens.
+private val SeparatorByte = 1
+// LF ends a logical record outside triple quotes.
+private val NewlineByte = 2
+// A colon ends a key and may occur inside a value word, where it is resolved with the word.
+private val ColonByte = 3
+// Double quote, hash, comma, brackets and braces end a bare word.
+private val PunctuationByte = 4
+
+private classOf(b: int) -> int
+  if b == int(' ') || b == int('\t') || b == int('\r') then return SeparatorByte
+  if b == int('\n') then return NewlineByte
+  if b == int(':') then return ColonByte
+  if b == int('"') || b == int('#') || b == int(',') then return PunctuationByte
+  if b == int('[') || b == int(']') || b == int('{') || b == int('}') then return PunctuationByte
+  WordByte
+
+private val byteClasses: Array[int] = Array.tabulate[int](256, classOf)
+
+// The class of the byte at offset `i` of `s`.
+private byteClass(s: string, i: int) -> int = byteClasses(int(s.byteAt(i)))
+
+private byteIs(s: string, i: int, c: char) -> bool = int(s.byteAt(i)) == int(c)
+
+private isDigit(s: string, i: int) -> bool = int('0') <= int(s.byteAt(i)) <= int('9')
+
+private isSign(s: string, i: int) -> bool = byteIs(s, i, '+') || byteIs(s, i, '-')
+
+// The offset after the ASCII digits starting at `i`, no further than `stop`.
+private skipDigits(s: string, i: int, stop: int) -> int
+  var j = i
+  while j < stop && isDigit(s, j)
+    j += 1
+  j
+
+// The offset after exactly two digits at `i`, or -1.
+private twoDigits(s: string, i: int, stop: int) -> int =
+  if i + 2 <= stop && isDigit(s, i) && isDigit(s, i + 1) then i + 2 else -1
+
+// The offset after a `date-prefix` (grammar.md section 6) starting at `start`, or -1:
+// an optional sign, four or more digits, `-`, two digits, `-`, two digits.
+private dateEnd(s: string, start: int, stop: int) -> int
+  val first = if start < stop && isSign(s, start) then start + 1 else start
+  val year = skipDigits(s, first, stop)
+  if year - first < 4 || year >= stop || !byteIs(s, year, '-') then return -1
+  val month = twoDigits(s, year + 1, stop)
+  if month < 0 || month >= stop || !byteIs(s, month, '-') then return -1
+  twoDigits(s, month + 1, stop)
+
+// Whether a colon after `s[start, stop)` is a clock or offset colon of a timestamp key rather than
+// the separator after it: the text so far is a date, `T` and the hour, optionally with minutes, or
+// a date and clock followed by the sign and hours of an offset.
+private clockColon(s: string, start: int, stop: int) -> bool
+  val date = dateEnd(s, start, stop)
+  if date < 0 || date >= stop || !byteIs(s, date, 'T') then return false
+  var i = twoDigits(s, date + 1, stop)
+  if i < 0 then return false
+  if i == stop then return true
+  if !byteIs(s, i, ':') then return false
+  i = twoDigits(s, i + 1, stop)
+  if i < 0 then return false
+  if i == stop then return true
+  if byteIs(s, i, ':')
+    i = twoDigits(s, i + 1, stop)
+    if i < 0 then return false
+    if i < stop && byteIs(s, i, '.')
+      val fraction = skipDigits(s, i + 1, stop)
+      if fraction == i + 1 then return false
+      i = fraction
+  i < stop && isSign(s, i) && twoDigits(s, i + 1, stop) == stop
+
+// What a bare word resolves to under section 6 of grammar.md, before any range check.
+private data Shape
+  TextShape
+  NullShape
+  TrueShape
+  FalseShape
+  HexShape
+  BadHexShape
+  IntegerShape
+  DecimalShape
+  // `suffix` is the offset where the duration unit begins.
+  DurationShape(suffix: int)
+  // `date` is the offset after the date part.
+  DateShape(date: int)
+  ColonShape
+  RealShape
+  BadNumberShape
+
+// The keyword `null`, `true` or `false` that `s[start, stop)` spells, as its shape, or None.
+private keyword(s: string, start: int, stop: int) -> Option[Shape]
+  val n = stop - start
+  if n == 4 && byteIs(s, start, 'n') && byteIs(
+    s,
+    start + 1,
+    'u'
+  ) && byteIs(s, start + 2, 'l') && byteIs(s, start + 3, 'l')
+    return Some(NullShape)
+  if n == 4 && byteIs(s, start, 't') && byteIs(
+    s,
+    start + 1,
+    'r'
+  ) && byteIs(s, start + 2, 'u') && byteIs(s, start + 3, 'e')
+    return Some(TrueShape)
+  if n == 5 && byteIs(s, start, 'f') && byteIs(
+    s,
+    start + 1,
+    'a'
+  ) && byteIs(s, start + 2, 'l') && byteIs(s, start + 3, 's') && byteIs(s, start + 4, 'e')
+    return Some(FalseShape)
+  None
+
+// The microseconds in one unit of a duration spelled `s[i, stop)`, or 0 when it is no unit.
+private unitScale(s: string, i: int, stop: int) -> long
+  if stop - i == 1
+    if byteIs(s, i, 's') then return 1000000
+    if byteIs(s, i, 'm') then return 60000000
+    if byteIs(s, i, 'h') then return 3600000000
+  elif stop - i == 2 && byteIs(s, i + 1, 's')
+    if byteIs(s, i, 'u') then return 1
+    if byteIs(s, i, 'm') then return 1000
+  0
+
+// `real` of grammar.md section 4: sign? ((digits '.' digits? | '.' digits) exponent? | digits exponent).
+private isReal(s: string, start: int, stop: int) -> bool
+  var i = if isSign(s, start) then start + 1 else start
+  val whole = skipDigits(s, i, stop)
+  var digits = whole - i
+  i = whole
+  val point = i < stop && byteIs(s, i, '.')
+  if point
+    val fraction = skipDigits(s, i + 1, stop)
+    digits += fraction - i - 1
+    i = fraction
+  if digits == 0 then return false
+  var exponent = false
+  if i < stop && (byteIs(s, i, 'e') || byteIs(s, i, 'E'))
+    val signed = if i + 1 < stop && isSign(s, i + 1) then i + 2 else i + 1
+    val past = skipDigits(s, signed, stop)
+    if past == signed then return false
+    i = past
+    exponent = true
+  i == stop && (point || exponent)
+
+// `numeric-like` of grammar.md section 6: sign? digit (digit | '.' | 'e' | 'E' | sign)*.
+private isNumericLike(s: string, start: int, stop: int) -> bool
+  val first = if isSign(s, start) then start + 1 else start
+  if first >= stop || !isDigit(s, first) then return false
+  var i = first + 1
+  while i < stop
+    if !(isDigit(s, i) || byteIs(s, i, '.') || byteIs(s, i, 'e') || byteIs(s, i, 'E') || isSign(s, i))
+      return false
+    i += 1
+  true
+
+private isHexDigit(s: string, i: int) -> bool
+  val b = int(s.byteAt(i))
+  int('0') <= b <= int('9') || int('a') <= b <= int('f') || int('A') <= b <= int('F')
+
+// The shape of the nonempty bare word `s[start, stop)`, trying the literal classes in the priority
+// order of grammar.md section 6, step 3, then the rejections of step 4.
+private shape(s: string, start: int, stop: int) -> Shape
+  if keyword(s, start, stop) is Some(k) then return k
+  if stop - start >= 2 && byteIs(s, start, '0') && byteIs(s, start + 1, 'x')
+    var i = start + 2
+    while i < stop && isHexDigit(s, i)
+      i += 1
+    return if i == stop && stop > start + 2 then HexShape else BadHexShape
+  val first = if isSign(s, start) then start + 1 else start
+  val whole = skipDigits(s, first, stop)
+  if whole > first
+    if whole == stop then return IntegerShape
+    if byteIs(s, whole, 'd') && whole + 1 == stop then return DecimalShape
+    if byteIs(s, whole, '.')
+      val fraction = skipDigits(s, whole + 1, stop)
+      if fraction > whole + 1 && fraction + 1 == stop && byteIs(s, fraction, 'd') then return DecimalShape
+    if unitScale(s, whole, stop) > 0 then return DurationShape(whole)
+    val date = dateEnd(s, start, stop)
+    if date >= 0 then return DateShape(date)
+  var i = start
+  while i < stop
+    if byteIs(s, i, ':') then return ColonShape
+    i += 1
+  if isReal(s, start, stop) then return RealShape
+  if isNumericLike(s, start, stop) then return BadNumberShape
+  TextShape
+
+// The decimal integer `s[start, stop)`, an optional sign and digits, or None when it does not fit a
+// long. It accumulates on the negative side, which holds every long including the least.
+private longAt(s: string, start: int, stop: int) -> Option[long]
+  val negative = byteIs(s, start, '-')
+  var i = if isSign(s, start) then start + 1 else start
+  var acc: long = 0
+  while i < stop
+    val digit = long(int(s.byteAt(i)) - int('0'))
+    if acc < (long.MinValue + digit) / 10 then return None
+    acc = acc * 10 - digit
+    i += 1
+  if negative then return Some(acc)
+  if acc == long.MinValue then None else Some(-acc)
+
+private hexValue(b: int) -> long
+  if int('0') <= b <= int('9') then return long(b - int('0'))
+  if int('a') <= b <= int('f') then return long(b - int('a') + 10)
+  long(b - int('A') + 10)
+
+// The text `s[start, stop)`, sharing `s` when that is all of it.
+private textAt(s: string, start: int, stop: int) -> string =
+  if start == 0 && stop == s.byteLength then s else s.slice(start, stop)
+
+// The value of the nonempty bare word `s[start, stop)`, or why it is no valid literal. Only a string,
+// a decimal, a real or a date-like word allocates text.
+private literal(s: string, start: int, stop: int) -> Result[Value, string] = shape(s, start, stop) match
+  TextShape -> Ok(Text(textAt(s, start, stop)))
+  NullShape -> Ok(Null)
+  TrueShape -> Ok(Bool(true))
+  FalseShape -> Ok(Bool(false))
+  HexShape ->
+    var acc: long = 0
+    var i = start + 2
+    while i < stop
+      if acc > long.MaxValue / 16 then return Err("hexadecimal integer out of range")
+      acc = acc * 16 + hexValue(int(s.byteAt(i)))
+      i += 1
+    Ok(Integer(acc))
+  BadHexShape -> Err("invalid hexadecimal integer")
+  IntegerShape -> longAt(s, start, stop) match
+    Some(n) -> Ok(Integer(n))
+    None -> Err("integer out of range")
+  DecimalShape -> BigDecimal.parse(s.slice(start, stop - 1)) match
+    Some(d) -> Ok(Decimal(d))
+    None -> Err("invalid decimal")
+  DurationShape(suffix) ->
+    if longAt(s, start, suffix) is Some(n)
+      if n.multiplyOption(unitScale(s, suffix, stop)) is Some(us) then return Ok(Span(time.Duration(us)))
+    Err("duration out of range")
+  DateShape(date) ->
+    val text = textAt(s, start, stop)
+    if date == stop
+      if time.parseDate(text) is Ok(d) then return Ok(Day(d))
+    elif time.parseTimestamp(text) is Ok(t) then return Ok(Timestamp(t))
+    Err("invalid date or timestamp")
+  ColonShape -> Err("quote strings containing a colon")
+  RealShape -> s.slice(start, stop).toRealOption() match
+    Some(x) -> Ok(Float(x))
+    None -> Err("real out of range")
+  BadNumberShape -> Err("invalid or out-of-range number")
+
+// Whether `s` can be written as a bare word in every position: nonempty, free of delimiters, not
+// starting with `@`, `$` or `!`, not the omission marker `_`, and read back as the same text.
+private isBare(s: string) -> bool
+  val n = s.byteLength
+  if n == 0 || byteIs(s, 0, '@') || byteIs(s, 0, '$') || byteIs(s, 0, '!') then return false
+  if n == 1 && byteIs(s, 0, '_') then return false
+  var i = 0
+  while i < n
+    if byteClass(s, i) != WordByte then return false
+    i += 1
+  shape(s, 0, n) == TextShape
+
+// `name` of grammar.md section 2: (letter | '_') (letter | digit | '_' | '.' | '-')*.
+isName(s: string) -> bool
+  val n = s.byteLength
+  if n == 0 then return false
+  var i = 0
+  while i < n
+    val b = int(s.byteAt(i))
+    val letter = int('a') <= b <= int('z') || int('A') <= b <= int('Z') || b == int('_')
+    val later = int('0') <= b <= int('9') || b == int('.') || b == int('-')
+    if !(letter || (i > 0 && later)) then return false
+    i += 1
+  true
+
+// `integer` of grammar.md section 4: an optional sign and one or more digits.
+private isIntegerText(s: string) -> bool
+  val n = s.byteLength
+  val first = if n > 0 && isSign(s, 0) then 1 else 0
+  first < n && skipDigits(s, first, n) == n

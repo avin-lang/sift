@@ -172,6 +172,6 @@ Positional examples assume compatible fields. Grammar alone cannot validate prev
 
 A compatible reader must preserve both the type and value of existing tokens. Introduce new specialized values with explicit tags such as `!uuid "…"`. Reclassifying a previously valid bare string requires a new wire revision. Keep quoted strings as strings even when their contents resemble future literals.
 
-The current Avin reader additionally accepts legacy schema markers `@name` and `@-`, with ambiguous v3 naming available through `legacyNames = true`. These are migration forms outside the proposed grammar. The reader also uses its general quoted-string scanner after `b64`, so it can accept a triple-quoted base64 payload. This draft restricts binary literals to the ordinary single-line form emitted by the writer.
+The current Avin reader additionally accepts legacy schema markers `@name` and `@-`, with ambiguous v3 naming available through `legacyNames = true`. These are migration forms outside the proposed grammar. The reader accepts binary literals only in the ordinary single-line form emitted by the writer and rejects a triple-quoted payload.
 
 For a future revision, replay a fixed corpus of bare and quoted tokens against both readers. Compare resolved types and values, include malformed inputs with expected errors, and test the record examples above after compatible running layouts. The current [grammar tests](tests/grammar.avin), [running schema tests](tests/running.avin) and [boundary tests](tests/boundaries.avin) provide starting cases.

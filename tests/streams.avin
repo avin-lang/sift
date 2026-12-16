@@ -102,8 +102,8 @@ invalidValues()
   for k in [sift.SeqValue([sift.Null]), sift.Tagged("key", sift.Null), sift.Obj([(sift.Null, sift.Null)])]
     assert(!w.write(sift.Obj([(k, sift.Null)])).isOk)
 
-@test("truncation of a quoted value reports a physical line and byte")
+@test("truncation of a quoted value reports a physical line and column")
 location()
   sift.parse("# header\nx: \"abc") match
-    Err(e) -> assert(e.startsWith("line 2, record byte 8:"))
+    Err(e) -> assert(e.startsWith("line 2, column 8:"))
     Ok(_) -> fail("accepted unterminated string")

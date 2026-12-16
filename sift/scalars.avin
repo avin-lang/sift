@@ -15,7 +15,7 @@ impl SiftDecoder for BigInt
   static fromSift(v: Value) -> Result[BigInt, string]
     if v is Integer(n) then return Ok(BigInt(n))
     if v is Tagged("bigint", Text(digits))
-      if integerPattern.matches(digits)
+      if isIntegerText(digits)
         if BigInt.parse(digits) is Some(n) then return Ok(n)
     Err("expected integer or !bigint")
 

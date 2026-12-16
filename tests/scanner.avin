@@ -1,0 +1,235 @@
+module tests
+
+import sift
+import sift.Value
+import avin.time
+
+// The value of field `x` in the only record of `text`.
+private x(text: string) -> Result[Value, string]
+  val rows = sift.parse(text)?
+  if rows.length != 1 then return Err("expected one record")
+  rows(0).get("x") match
+    Some(v) -> Ok(v)
+    None -> Err("no field x")
+
+private text(s: string) -> Value = sift.Text(s)
+
+@test("a word ends at every delimiter and each delimiter means what the grammar says")
+delimiters()
+  assert(x("x: a#c") == Ok(text("a")))
+  assert(x("x: a b: c") == Ok(text("a")))
+  assert(x("x:a") == Ok(text("a")))
+  assert(x("x :a") == Ok(text("a")))
+  assert(x("x:\ta\tb:\tc") == Ok(text("a")))
+  assert(x("x: [a b]") == Ok(sift.SeqValue([text("a"), text("b")])))
+  assert(x("x: [a]#c") == Ok(sift.SeqValue([text("a")])))
+  assert(x("x: {y: a}") == Ok(sift.Obj([(text("y"), text("a"))])))
+  assert(x("x: \"a\"#c") == Ok(text("a")))
+  assert(!sift.parse("x: a,b").isOk)
+  assert(!sift.parse("x: a, b: c").isOk)
+  assert(!sift.parse("x: a]").isOk)
+  assert(!sift.parse("x: a}").isOk)
+  assert(!sift.parse("x: a[b]").isOk)
+  assert(!sift.parse("x: \"a\"b").isOk)
+  assert(!sift.parse("x: [a").isOk)
+  assert(!sift.parse("x: [a #]").isOk)
+  assert(!sift.parse("x: {y: a #}").isOk)
+  assert(!sift.parse("x: a:b").isOk)
+
+@test("multibyte UTF-8 next to delimiters stays whole")
+multibyte()
+  assert(x("x: é#c") == Ok(text("é")))
+  assert(x("x: 日本 y: ñ") == Ok(text("日本")))
+  assert(x("x: [é ü]") == Ok(sift.SeqValue([text("é"), text("ü")])))
+  assert(x("x: \"é\\tü\"") == Ok(text("é\tü")))
+  assert(x("x: a\u00a0b") == Ok(text("a\u00a0b")))
+  assert(x("x: a\u3000b") == Ok(text("a\u3000b")))
+  val rows = must(sift.parse("é: ü"))
+  assert(rows(0).get("é") == Some(text("ü")))
+  assert(x("x: \uFEFF") == Ok(text("\uFEFF")))
+
+@test("CRLF ends a record and a lone CR separates tokens")
+carriageReturns()
+  val rows = must(sift.parse("a: 1\r\nb: \"x\"\r\n"))
+  assertEq(rows.length, 2)
+  assert(rows(1).get("b") == Some(text("x")))
+  val one = must(sift.parse("a: 1\rb: 2"))
+  assertEq(one.length, 1)
+  assert(one(0).get("b") == Some(sift.Integer(2)))
+  assert(!sift.parse("a: \"x\ry\"").isOk)
+  assert(x("x: \"\"\"a\r\nb\"\"\"") == Ok(text("a\r\nb")))
+
+@test("integers and hexadecimal integers at their range limits")
+integerLimits()
+  assert(x("x: -9223372036854775808") == Ok(sift.Integer(long.MinValue)))
+  assert(x("x: 9223372036854775807") == Ok(sift.Integer(long.MaxValue)))
+  assert(x("x: +007") == Ok(sift.Integer(7)))
+  assert(!sift.parse("x: 9223372036854775808").isOk)
+  assert(!sift.parse("x: -9223372036854775809").isOk)
+  assert(!sift.parse("x: 99999999999999999999999").isOk)
+  assert(x("x: 0x7FFFFFFFFFFFFFFF") == Ok(sift.Integer(long.MaxValue)))
+  assert(x("x: 0x0") == Ok(sift.Integer(0)))
+  assert(x("x: 0xff") == Ok(sift.Integer(255)))
+  assert(!sift.parse("x: 0x8000000000000000").isOk)
+  assert(!sift.parse("x: 0x").isOk)
+  assert(!sift.parse("x: 0xGG").isOk)
+  assert(!sift.parse("x: 0x1g").isOk)
+  assert(x("x: 0X10") == Ok(text("0X10")))
+  assert(x("x: -0x1") == Ok(text("-0x1")))
+
+@test("durations at the limits of each unit")
+durationLimits()
+  assert(x("x: 9223372036854775807us") == Ok(sift.Span(time.Duration(long.MaxValue))))
+  assert(x("x: -9223372036854775808us") == Ok(sift.Span(time.Duration(long.MinValue))))
+  assert(!sift.parse("x: 9223372036854775808us").isOk)
+  assert(x("x: 153722867280m") == Ok(sift.Span(time.Duration(153722867280 * 60000000))))
+  assert(!sift.parse("x: 153722867281m").isOk)
+  assert(x("x: -2562047788h") == Ok(sift.Span(time.Duration(-2562047788 * 3600000000))))
+  assert(!sift.parse("x: 2562047789h").isOk)
+  assert(!sift.parse("x: -2562047789h").isOk)
+  assert(x("x: +5ms") == Ok(sift.Span(time.Duration(5000))))
+  assert(x("x: 5S") == Ok(text("5S")))
+  assert(x("x: 0.5s") == Ok(text("0.5s")))
+  assert(x("x: 5sec") == Ok(text("5sec")))
+
+@test("exact decimals and reals at the edges of their syntax")
+numberEdges()
+  assert(x("x: 1d") == Ok(sift.Decimal(BigDecimal.parse("1").get)))
+  assert(x("x: -1.50d") == Ok(sift.Decimal(BigDecimal.parse("-1.50").get)))
+  assert(x("x: 1.d") == Ok(text("1.d")))
+  assert(x("x: 1e5d") == Ok(text("1e5d")))
+  assert(x("x: 1D") == Ok(text("1D")))
+  assert(x("x: 1.") == Ok(sift.Float(1.0)))
+  assert(x("x: .5") == Ok(sift.Float(0.5)))
+  assert(x("x: -.5e1") == Ok(sift.Float(-5.0)))
+  assert(x("x: 1E2") == Ok(sift.Float(100.0)))
+  assert(x("x: 1e308") == Ok(sift.Float(1e308)))
+  assert(!sift.parse("x: 1e309").isOk)
+  assert(!sift.parse("x: -1e309").isOk)
+  assert(x("x: 1e-400") == Ok(sift.Float(0.0)))
+  sift.parse("x: -0.0") match
+    Ok(rows) -> assertEq(must(sift.write(rows)), "x: -0.0\n")
+    Err(e) -> fail(e)
+  assert(x("x: .5.5") == Ok(text(".5.5")))
+  assert(x("x: -") == Ok(text("-")))
+  assert(x("x: +") == Ok(text("+")))
+  assert(x("x: .") == Ok(text(".")))
+
+@test("dates and timestamps at their range limits")
+timeLimits()
+  assert(x("x: 2024-02-29").isOk)
+  assert(!sift.parse("x: 2023-02-29").isOk)
+  assert(!sift.parse("x: 2024-13-01").isOk)
+  assert(x("x: +10000-01-01").isOk)
+  assert(x("x: -0001-12-31").isOk)
+  assert(!sift.parse("x: 10000-01-01").isOk)
+  assert(!sift.parse("x: 2024-01-01x").isOk)
+  assert(x("x: 2024-02-29T23:59:59.999999Z").isOk)
+  assert(!sift.parse("x: 2024-02-29T23:59:59.9999999Z").isOk)
+  assert(!sift.parse("x: 2024-02-29T24:00Z").isOk)
+  assert(!sift.parse("x: 2024-02-29T12:60Z").isOk)
+  assert(!sift.parse("x: 2024-02-29T12:00").isOk)
+  assert(x("x: 2024-02-29T12:00+2359").isOk)
+  assert(!sift.parse("x: 2024-02-29T12:00+24:00").isOk)
+  assert(!sift.parse("x: 2024-02-29t12:00Z").isOk)
+
+@test("the malformed literals of grammar section 6 step 4 are errors")
+malformed()
+  for token in ["0xGG", "2024-02-30", "1e+", "1.2.3", "1e", "1-2", "2024-1-1", "+1.5e+"]
+    assert(!sift.parse("x: " + token).isOk)
+  assert(!sift.parse("x: a:b").isOk)
+  assert(!sift.parse("x: http://example.org").isOk)
+
+@test("the bare words of grammar section 6 step 5 are text")
+bareText()
+  for token in ["True", "nullify", "123abc", "1_000", "0.5s", "NaN", "inf", "-inf", "Infinity", "nul", "falsey", "b64"]
+    assert(x("x: " + token) == Ok(text(token)))
+
+@test("a timestamp key keeps its clock and offset colons")
+timestampKeys()
+  for key in ["2024-02-29T12:30Z", "2024-02-29T12:30:45Z", "2024-02-29T12:30:45.5+05:30", "2024-02-29T12:30-0800"]
+    val rows = must(sift.parse(key + ": login"))
+    assertEq(rows.length, 1)
+    rows(0) match
+      sift.Obj(pairs) -> assertEq(pairs(0).0.kind, "timestamp")
+      _ -> fail("expected a record")
+  val positional = must(sift.parse("id: 1 at: 2024-02-29T12:30Z\n2 2024-02-29T13:30+01:00"))
+  assertEq(positional(1).get("at").get.kind, "timestamp")
+
+@test("binary takes only the single-line quoted form")
+binaryForm()
+  assert(x("x: b64\"AA==\"") == Ok(sift.Binary([byte(0)])))
+  assert(x("x: b64\"\"") == Ok(sift.Binary(Vector.empty[byte]())))
+  assert(!sift.parse("x: b64\"\"\"AA==\"\"\"").isOk)
+  assert(!sift.parse("x: b64\"AA=\"").isOk)
+  assert(!sift.parse("x: b64\"AA ==\"").isOk)
+
+@test("the writer leaves a string bare exactly when it reads back as the same text")
+writerQuoting()
+  for s in ["a", "é", "日本", "a.b-c", "a/b", "True", "123abc", "-", "a@b", "x\u00a0y"]
+    assertEq(must(sift.write([sift.Obj([(text("x"), text(s))])])), "x: " + s + "\n")
+  for s in [
+    "",
+    "_",
+    "@a",
+    "$a",
+    "!a",
+    "1",
+    "1.5",
+    "true",
+    "null",
+    "1d",
+    "2024-01-01",
+    "a b",
+    "a:b",
+    "a#b",
+    "a,b",
+    "[a",
+    "{",
+    "\"",
+    "0xGG",
+    "1e+"
+  ]
+    val line = must(sift.write([sift.Obj([(text("x"), text(s))])]))
+    assert(line.startsWith("x: \""))
+    assert(must(sift.parse(line))(0).get("x") == Some(text(s)))
+  assertEq(must(sift.write([sift.Obj([(text("x"), text("a\\b\"c\nd\re\tf"))])])), "x: \"a\\\\b\\\"c\\nd\\re\\tf\"\n")
+
+@test("the writer spells reals in the shorter of fixed and scientific notation")
+writerReals()
+  for (v, spelled) in [
+    (1.0, "1.0"),
+    (0.5, "0.5"),
+    (1e21, "1e21"),
+    (1e-7, "1e-7"),
+    (0.05, "0.05"),
+    (-1500000.0, "-1.5e6"),
+    (123.25, "123.25")
+  ]
+    val line = must(sift.write([sift.Obj([(text("x"), sift.Float(v))])]))
+    assertEq(line, "x: " + spelled + "\n")
+    assert(must(sift.parse(line))(0).get("x") == Some(sift.Float(v)))
+
+@test("an explicit-schema writer refuses a row the reader would refuse")
+writerExplicit()
+  val w = sift.SiftWriter()
+  must(w.define([sift.Field("a", "int"), sift.Field("b", "string", fallback = Some(text("z")))]))
+  assertEq(must(w.write(sift.Obj([(text("a"), sift.Integer(1))]))), "1 _\n")
+  assert(!w.write(sift.Obj([(text("b"), text("y"))])).isOk)
+  assert(!w.write(sift.Obj([(text("a"), text("y"))])).isOk)
+  assert(!w.write(sift.Obj([(text("a"), sift.Integer(1)), (text("c"), sift.Null)])).isOk)
+
+@test("errors in a later line of a multi-line record name that line and column")
+multilineLocation()
+  sift.parse("a: 1\nx: \"\"\"one\ntwo\"\"\" y: ,") match
+    Err(e) -> assert(e.startsWith("line 3, column 11:"))
+    Ok(_) -> fail("accepted a comma")
+  sift.parse("x: \"\"\"one\ntwo\"\"\"\ny: 2\nz: ,") match
+    Err(e) -> assertEq(e, "line 4, column 4: expected value")
+    Ok(_) -> fail("accepted a comma")
+  val reader = sift.SiftReader()
+  assert(reader.push("a: 1") == Ok(Some(sift.Obj([(text("a"), sift.Integer(1))]))))
+  assert(reader.push("x: \"\"\"one") == Ok(None))
+  reader.push("two\"\"\" y: ,") match
+    Err(e) -> assert(e.startsWith("line 3, column 11:"))
+    Ok(_) -> fail("accepted a comma")
