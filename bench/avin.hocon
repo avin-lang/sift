@@ -1,0 +1,6 @@
+package { name = "siftbench", version = "0.1.0", description = "SIFT against JSON: encoded size and read/write throughput" }
+
+dependencies {
+  sift { path = ".." }
+  json { path = "../../json" }
+}
