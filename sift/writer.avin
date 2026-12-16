@@ -3,14 +3,13 @@ module sift
 import avin.encoding
 
 // The escape for the byte `b` inside a quoted string, or empty when it is copied as it is.
-private escapeFor(b: int) -> string
-  if b == int('\\') then return "\\\\"
-  if b == int('"') then return "\\\""
-  if b == int('\n') then return "\\n"
-  if b == int('\r') then return "\\r"
-  if b == int('\t') then return "\\t"
-  if isControl(b) then return "\\u{" + hexText(b) + "}"
-  ""
+private escapeFor(b: byte) -> string = b match
+  '\\' -> "\\\\"
+  '"' -> "\\\""
+  '\n' -> "\\n"
+  '\r' -> "\\r"
+  '\t' -> "\\t"
+  _ -> if isControl(int(b)) then "\\u{" + hexText(int(b)) + "}" else ""
 
 // Appends `s` as an ordinary quoted string, copying each run between escapes whole.
 private writeQuoted(out: StringWriter, s: string)
@@ -19,7 +18,7 @@ private writeQuoted(out: StringWriter, s: string)
   var run = 0
   var i = 0
   while i < n
-    val e = escapeFor(int(s.byteAt(i)))
+    val e = escapeFor(s.byteAt(i))
     if !e.isEmpty
       if i > run then out.write(s.slice(run, i))
       out.write(e)

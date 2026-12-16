@@ -168,7 +168,7 @@ Named layouts require at least one field. Duplicate definitions, fields and equa
 
 # The Avin library
 
-Built and tested with Avin 0.0.61 using the standard library. Run the tests as described under [Testing](#testing). A sibling application can add `sift { path = "../sift" }` inside the dependencies block of its avin.hocon.
+Built and tested with Avin 0.0.65 using the standard library. Run the tests as described under [Testing](#testing). A sibling application can add `sift { path = "../sift" }` inside the dependencies block of its avin.hocon.
 
 ## Typed records
 
@@ -198,7 +198,8 @@ Derive either trait independently on data types and classes. Generic and recursi
 
 | Avin type | Wire representation |
 |---|---|
-| bool, byte, i1, i8, i16, int, long, i128, i256, BigInt, real, BigDecimal | Native values with checked integer conversion. Integers outside signed 64-bit range use `!bigint "digits"`. |
+| bool, byte, every integer width (i1 to i256, int, long), BigInt, real, BigDecimal | Native values with checked integer conversion. Integers outside signed 64-bit range use `!bigint "digits"`. |
+| Tuples of 2 to 6 elements | An array of exactly that many items |
 | char, string | String, with exactly one Unicode scalar for char |
 | Date, Instant, Duration | Native date, UTC timestamp or integer microseconds |
 | Time, DateTime, Zoned, Period, Uuid | String payloads tagged `!time`, `!datetime`, `!zoned`, `!period`, `!uuid` |
@@ -216,21 +217,24 @@ The tag conventions above are library choices using SIFT's tag mechanism. Other 
 
 `sift.encode` and `sift.decode` operate on records. Use `sift.codec[A]()` for a single value, including a scalar or collection. Its encode and decode methods wrap the payload in a record with one field named `value`. Its pack and unpack functions operate directly on the Value tree.
 
-For example, this codec reads and writes a vector of pairs whose first element is a signed 13-bit integer.
+Every integer width, `i1` to `i256` and any between, has an encoder and decoder of its own, as does every tuple of two to six elements whose elements have them; a tuple is an array of exactly that many items. For example, this codec reads and writes a vector of pairs whose first element is a signed 13-bit integer.
 
 ```avin
-val c = sift.pairCodec(sift.integerCodec[i13](), sift.codec[string]()).vector()
+val c = sift.codec[Vector[(i13, string)]]()
 val pairs: Vector[(i13, string)] = [(i13.MinValue, "min"), (i13.MaxValue, "max")]
 assert(c.decode(c.encode(pairs).getOrElse(fail("encode"))) == Ok(pairs))
 ```
 
-Use `sift.signed` and `sift.asSigned[N]` for any signed integer width, or `sift.pair` and `sift.asPair[A, B]` for a pair of supported types. For a validated domain type, call `codec.transform(project, restore)`. For a union or other application-specific representation, pass two functions to `sift.Codec[A](pack, unpack)`. See tests/types.avin for examples. For automatic derivation on an enclosing record, implement SiftEncoder and SiftDecoder on a named wrapper around the unsupported field.
+For a union or other application-specific representation, pass two functions to `sift.Codec[A](pack, unpack)`. `codec.transform(project, restore)` gives a `Codec[B]` that packs a `B` as `project` turns it into an `A` and unpacks it through `restore`, which can refuse the value; use it to read and write a validated value on its own. A `Codec` is not an encoder or decoder: derivation never consults one, so a derived record cannot have a field read through a codec's `transform`. To give such a field a representation, implement SiftEncoder and SiftDecoder on its type, or on a named wrapper around it; a decoder can read the underlying value with `A.decode(r)` and refuse it with an `Err`. See tests/types.avin for examples.
 
 Codecs preserve data values. They do not reconstruct shared object identity, cyclic graphs, executable closures or live resources. The streaming APIs and whole-text APIs expect finite records.
 
 ## Streams
 
 - `sift.parse(text)` returns a vector of records. `sift.write(rows)` returns self-describing text. Both return Result. A parse error inside a record starts with `line L, column C:`, the column counting bytes from 1; a record-level error such as an oversized record names the line only. Objects preserve source order and typed keys. Use `row.get("name")` for string fields.
+- `sift.decodeAll[User](text, limits)` decodes every record of a text straight to `User`, without building a tree for it, under the same directives, layouts and limits as `parse`. A record that is not a `User` is an error at the line and column where the decoder found it out; an error in the text wins over a decoding error and is reported exactly as `parse` reports it. On a `SiftReader`, `readAllAs[User](text)` does the same from the reader's current directive and layout state, and `pushAs[User](line)` is `push` decoding the record a line completes.
+- `sift.fromValue[User](value)` decodes a Value tree already in memory, such as a field of a parsed record, a constant or a tree built by hand. Nothing in a tree counts against limits.
+- A custom `SiftDecoder` implements `static decode(r: SiftPull) -> Result[Self, string]`, reading exactly one value from the pull reader: `value()` takes it whole as a tree, `skip()` reads past it, `isNull()` and `peekTag()` look at it without reading, `tag()` reads its tag and makes the payload the next value, `beginObject()` then `nextField()` (a string key) or `nextKey()` (the key as the next value) walks an object's entries, and `beginArray()` then `nextItem()` walks an array's items. A pull reader enforces every limit the parser enforces.
 - `sift.SiftInput(source)` accepts an avin.io.Reader. Call `next()` or `nextAs[User]()` until Ok(None). UTF-8 decoding is strict. The caller owns the source. A read, UTF-8, framing or parse error stops the pull reader. Subsequent calls return the first error without reading more bytes. If only the typed conversion fails, the complete record has already been consumed and the next read can proceed.
 - For line-based applications, pass each physical line without LF to `sift.SiftReader().push(line)` on the same instance. Ok(None) means a directive, comment, blank line or unfinished record. Call `finish()` at EOF. Inspect `metadata` and `schema` on the reader. An oversized record discards its pending fragments. Resume after an error only if the caller can establish the next logical record boundary and knows the directive state. No automatic resynchronization is attempted.
 - A `sift.SiftWriter()` returns one LF-terminated string per successful call to `version()`, `metadata(obj)`, `constant(name, value)`, `define(fields, name)`, `use(name)` or `write(obj)`. Append them in order. Omit the name to activate an anonymous schema. An empty anonymous definition clears it. `writeInto(out, row)` appends the line to an avin StringWriter instead. Use `send(sink, user)` to write a typed record to an avin.io.ByteWriter. The writer refuses any line its reader would refuse: limits, duplicate or structural keys, non-finite reals and values that do not fit an explicit schema. When a sink rejects a send, the writer restores its previous schema. A sink may already have written part of the line. Restore a known record boundary before retrying.

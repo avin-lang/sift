@@ -48,6 +48,8 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
   // or a running layout leaves behind for the next record.
   private var mode = KeyedMode
   private var layout = Vector.empty[Field]()
+  // The expansion cost of each field's default, index for index with `layout`.
+  private var costs = Vector.empty[int]()
   private var inferred = false
   private val names = Buffer[string]()
   private val kinds = Buffer[string]()
@@ -61,8 +63,8 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
     if pending == InTree then return Ok(tree == Null)
     if pending != AtCursor || !c.at('n') then return Ok(false)
     val start = c.pos
-    val begin = c.scanWord(keyMode)
-    val found = literal(c.src, begin, c.pos) is Ok(Null)
+    var found = false
+    if c.scanWord(keyMode) is Ok(begin) then found = literal(c.src, begin, c.pos) is Ok(Null)
     c.pos = start
     Ok(found)
 
@@ -75,7 +77,7 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
     if pending != AtCursor || !c.at('!') then return Ok(None)
     val start = c.pos
     c.pos += 1
-    val name = c.word(true)
+    val name = c.word(true)?
     c.pos = start
     Ok(Some(name))
 
@@ -90,9 +92,9 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
         return Ok(Some(name))
       return Ok(None)
     if pending != AtCursor || !c.at('!') then return Ok(None)
-    spend()?
+    c.spend(1)?
     c.pos += 1
-    val name = c.word(true)
+    val name = c.word(true)?
     if !isName(name) || !c.space() then return Err("invalid tag")
     depth += 1
     tagged = true
@@ -138,7 +140,7 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
       open(if mode == PositionalMode then Positional else KeyedRecord, 0, "map")
       return Ok(true)
     if pending != AtCursor || !c.at('{') then return Ok(false)
-    spend()?
+    c.spend(1)?
     if depth >= c.limits.depth then return Err("nesting limit exceeded")
     c.pos += 1
     open(Braced, depth + 1, "map")
@@ -156,7 +158,7 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
         return Ok(true)
       return Ok(false)
     if pending != AtCursor || !c.at('[') then return Ok(false)
-    spend()?
+    c.spend(1)?
     if depth >= c.limits.depth then return Err("nesting limit exceeded")
     c.pos += 1
     open(Bracketed, depth + 1, "array")
@@ -270,29 +272,23 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
       if c.atTriple then return None
       if c.quoted() is Ok(s) then return Some(s)
       return None
-    val start = c.scanWord(key)
-    if c.pos == start then return None
-    if literal(c.src, start, c.pos) is Ok(Text(s)) then return Some(s)
+    if c.scanWord(key) is Ok(start)
+      if c.pos == start then return None
+      if literal(c.src, start, c.pos) is Ok(Text(s)) then return Some(s)
     None
 
-  // Charges one value to the record's expansion budget.
-  private spend() -> Result[unit, string]
-    if c.remaining <= 0 then return Err("expanded value limit exceeded")
-    c.remaining -= 1
-    Ok(())
-
-  // Puts the constant a `$name` at the cursor names in place of the reference, charging every value
-  // in it as the parser does.
+  // Puts the constant a `$name` at the cursor names in place of the reference, charging its use as
+  // the parser does.
   private resolve() -> Result[unit, string]
     if pending == NoValue then return Err("no value to read")
     if pending != AtCursor then return Ok(())
     if depth > c.limits.depth then return Err("nesting limit exceeded")
     if !c.at('$') then return Ok(())
     c.pos += 1
-    val name = c.word(keyMode)
-    if c.constants.get(name) is Some(v)
-      c.charge(v, depth)?
-      tree = v
+    val name = c.word(keyMode)?
+    if c.constants.get(name) is Some(s)
+      c.use(s, depth)?
+      tree = s.value
       pending = InTree
       return Ok(())
     Err("unknown constant " + name)
@@ -358,7 +354,8 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
     if c.omitted
       if !c.end then c.pos += 1
       if field.fallback is Some(v)
-        c.charge(v, 0)?
+        // A default was read at depth 0 within the limits; only its expansion counts again.
+        c.spend(costs(f.index))?
         f.fallback = true
         tree = v
         pending = InTree
@@ -462,7 +459,7 @@ private widenKind(f: Field, k: string) -> Field
   f
 
 // A pull reader over a value tree.
-private treePull(v: Value) -> SiftPull = SiftPull(Cursor("", Limits(), Map.empty[string, Value]()), InTree, v)
+private treePull(v: Value) -> SiftPull = SiftPull(Cursor("", Limits(), Map.empty[string, Shared]()), InTree, v)
 
 // The value of type `A` the tree `v` holds: a value another reader produced, a constant, or a tree
 // built in memory. Nothing in a tree is charged against limits.
@@ -492,6 +489,7 @@ impl SiftReader
     val p = SiftPull(c, WholeRecord, Null)
     p.mode = mode
     p.layout = active
+    p.costs = activeCosts
     p.inferred = implicitLayout
     val decoded = A.decode(p) match
       Ok(x) -> p.finish().map(u -> x)
@@ -500,7 +498,9 @@ impl SiftReader
       Ok(x) ->
         val next = p.layoutAfter()
         active = next
-        implicitLayout = if mode == PositionalMode then implicitLayout else !next.isEmpty
+        if mode == KeyedMode
+          activeCosts = Vector.empty[int]()
+          implicitLayout = !next.isEmpty
         c.skipComment()
         Ok(Some(Ok(x)))
       Err(e) ->

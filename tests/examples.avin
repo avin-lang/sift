@@ -146,6 +146,12 @@ readmeTyped()
   assert(copy.roles == ["admin", "editor"])
   assert(copy.email == None)
 
+@test("README: explicit codec for a vector of pairs")
+readmeCodec()
+  val c = sift.codec[Vector[(i13, string)]]()
+  val pairs: Vector[(i13, string)] = [(i13.MinValue, "min"), (i13.MaxValue, "max")]
+  assert(c.decode(c.encode(pairs).getOrElse(fail("encode"))) == Ok(pairs))
+
 @test("grammar.md section 3: \\u{hex} examples")
 grammarEscapes()
   assert(only("x: \"\\u{41}\" y: \"\\u{e9}\" z: \"\\u{1F600}\"") == only("x: A y: é z: 😀"))

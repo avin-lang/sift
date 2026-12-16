@@ -25,10 +25,10 @@ private realText(x: real, canonical: bool) -> string
   val fixed = if dot < 0 then raw + ".0" else raw
   val digits = if dot < 0 then raw else raw.slice(0, dot) + raw.sliceFrom(dot + 1)
   var first = 0
-  while int(digits.byteAt(first)) == int('0')
+  while digits.byteAt(first) == '0'
     first += 1
   var end = digits.byteLength
-  while int(digits.byteAt(end - 1)) == int('0')
+  while digits.byteAt(end - 1) == '0'
     end -= 1
   val power = (if dot < 0 then raw.byteLength else dot) - first - 1
   var mantissa = digits.slice(first, first + 1)

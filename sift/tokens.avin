@@ -13,6 +13,9 @@ private val NewlineByte = 2
 private val ColonByte = 3
 // Double quote, hash, comma, brackets and braces end a bare word.
 private val PunctuationByte = 4
+// Any other control character, U+0000 to U+001F and U+007F, is never part of a bare word: it can
+// appear only escaped in a quoted string.
+private val ControlByte = 5
 
 private classOf(b: int) -> int
   if b == int(' ') || b == int('\t') || b == int('\r') then return SeparatorByte
@@ -20,6 +23,7 @@ private classOf(b: int) -> int
   if b == int(':') then return ColonByte
   if b == int('"') || b == int('#') || b == int(',') then return PunctuationByte
   if b == int('[') || b == int(']') || b == int('{') || b == int('}') then return PunctuationByte
+  if isControl(b) then return ControlByte
   WordByte
 
 private val byteClasses: Array[int] = Array.tabulate[int](256, classOf)
@@ -27,9 +31,18 @@ private val byteClasses: Array[int] = Array.tabulate[int](256, classOf)
 // The class of the byte at offset `i` of `s`.
 private byteClass(s: string, i: int) -> int = byteClasses(int(s.byteAt(i)))
 
-private byteIs(s: string, i: int, c: char) -> bool = int(s.byteAt(i)) == int(c)
+// Whether a byte of class `k` continues a bare word rather than ending it: a control character
+// continues it only to be rejected.
+private continuesWord(k: int) -> bool = k == WordByte || k == ColonByte || k == ControlByte
 
-private isDigit(s: string, i: int) -> bool = int('0') <= int(s.byteAt(i)) <= int('9')
+// The error for the raw control character `b` inside a bare word.
+private controlInWord(b: int) -> string
+  val escape = "\\u{" + hexText(b) + "}"
+  s"raw control character $escape in a bare word; quote the word and write the character as $escape"
+
+private byteIs(s: string, i: int, c: char) -> bool = char(s.byteAt(i)) == c
+
+private isDigit(s: string, i: int) -> bool = '0' <= s.byteAt(i) <= '9'
 
 private isSign(s: string, i: int) -> bool = byteIs(s, i, '+') || byteIs(s, i, '-')
 
@@ -128,27 +141,23 @@ private data Shape
   BadNumberShape
 
 // The keyword `null`, `true` or `false` that `s[start, stop)` spells, as its shape, or None.
-private keyword(s: string, start: int, stop: int) -> Option[Shape]
-  val n = stop - start
-  if n == 4 && byteIs(s, start, 'n') && byteIs(
-    s,
-    start + 1,
-    'u'
-  ) && byteIs(s, start + 2, 'l') && byteIs(s, start + 3, 'l')
-    return Some(NullShape)
-  if n == 4 && byteIs(s, start, 't') && byteIs(
-    s,
-    start + 1,
-    'r'
-  ) && byteIs(s, start + 2, 'u') && byteIs(s, start + 3, 'e')
-    return Some(TrueShape)
-  if n == 5 && byteIs(s, start, 'f') && byteIs(
-    s,
-    start + 1,
-    'a'
-  ) && byteIs(s, start + 2, 'l') && byteIs(s, start + 3, 's') && byteIs(s, start + 4, 'e')
-    return Some(FalseShape)
-  None
+private keyword(s: string, start: int, stop: int) -> Option[Shape] = stop - start match
+  4 ->
+    val a = s.byteAt(start)
+    val b = s.byteAt(start + 1)
+    val c = s.byteAt(start + 2)
+    val d = s.byteAt(start + 3)
+    if a == 'n' && b == 'u' && c == 'l' && d == 'l' then Some(NullShape)
+    elif a == 't' && b == 'r' && c == 'u' && d == 'e' then Some(TrueShape)
+    else None
+  5 ->
+    val a = s.byteAt(start)
+    val b = s.byteAt(start + 1)
+    val c = s.byteAt(start + 2)
+    val d = s.byteAt(start + 3)
+    val e = s.byteAt(start + 4)
+    if a == 'f' && b == 'a' && c == 'l' && d == 's' && e == 'e' then Some(FalseShape) else None
+  _ -> None
 
 // The microseconds in one unit of a duration spelled `s[i, stop)`, or 0 when it is no unit.
 private unitScale(s: string, i: int, stop: int) -> long
@@ -194,8 +203,8 @@ private isNumericLike(s: string, start: int, stop: int) -> bool
   true
 
 private isHexDigit(s: string, i: int) -> bool
-  val b = int(s.byteAt(i))
-  int('0') <= b <= int('9') || int('a') <= b <= int('f') || int('A') <= b <= int('F')
+  val b = s.byteAt(i)
+  '0' <= b <= '9' || 'a' <= b <= 'f' || 'A' <= b <= 'F'
 
 // The shape of the nonempty bare word `s[start, stop)`, trying the literal classes in the priority
 // order of grammar.md section 6, step 3, then the rejections of step 4.
@@ -289,15 +298,15 @@ private literal(s: string, start: int, stop: int) -> Result[Value, string] = sha
   BadNumberShape -> Err("invalid or out-of-range number")
 
 // Whether `s` can be written as a bare word in every position: nonempty, free of delimiters and
-// control characters, not
-// starting with `@`, `$` or `!`, not the omission marker `_`, and read back as the same text.
+// control characters, not starting with `@`, `$` or `!`, not the omission marker `_`, and read back
+// as the same text.
 private isBare(s: string) -> bool
   val n = s.byteLength
   if n == 0 || byteIs(s, 0, '@') || byteIs(s, 0, '$') || byteIs(s, 0, '!') then return false
   if n == 1 && byteIs(s, 0, '_') then return false
   var i = 0
   while i < n
-    if byteClass(s, i) != WordByte || isControl(int(s.byteAt(i))) then return false
+    if byteClass(s, i) != WordByte then return false
     i += 1
   shape(s, 0, n) == TextShape
 
@@ -307,9 +316,9 @@ isName(s: string) -> bool
   if n == 0 then return false
   var i = 0
   while i < n
-    val b = int(s.byteAt(i))
-    val letter = int('a') <= b <= int('z') || int('A') <= b <= int('Z') || b == int('_')
-    val later = int('0') <= b <= int('9') || b == int('.') || b == int('-')
+    val b = s.byteAt(i)
+    val letter = 'a' <= b <= 'z' || 'A' <= b <= 'Z' || b == '_'
+    val later = '0' <= b <= '9' || b == '.' || b == '-'
     if !(letter || (i > 0 && later)) then return false
     i += 1
   true

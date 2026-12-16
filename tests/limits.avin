@@ -91,3 +91,57 @@ reserved()
   for text in tokens
     val item = sift.Obj([(sift.Text(text), sift.Text(text))])
     assert(must(sift.parse(must(sift.write([item, item], running = true)))) == [item, item])
+
+// Whether `text` fails to parse under `limits` with an error ending in `message`.
+private failsWith(text: string, limits: sift.Limits, message: string) -> bool = sift.parse(text, limits) match
+  Err(e) -> e.endsWith(message)
+  Ok(_) -> false
+
+@test("depth limit is exact for direct values, references and nested references")
+depthBoundary()
+  val over = "nesting limit exceeded"
+  assert(sift.parse("x: [[1]]", sift.Limits(depth = 2)).isOk)
+  assert(failsWith("x: [[[1]]]", sift.Limits(depth = 2), over))
+  assert(sift.parse("x: {a: !t 1}", sift.Limits(depth = 2)).isOk)
+  assert(failsWith("x: {a: !t [1]}", sift.Limits(depth = 2), over))
+  val ref = "@const a [[1]]\nx: "
+  assert(sift.parse(ref + "$a", sift.Limits(depth = 2)).isOk)
+  assert(failsWith(ref + "[$a]", sift.Limits(depth = 2), over))
+  assert(sift.parse(ref + "[$a]", sift.Limits(depth = 3)).isOk)
+  assert(failsWith(ref + "{k: [$a]}", sift.Limits(depth = 3), over))
+  val chain = "@const a [1]\n@const b [$a]\nx: [$b]"
+  assert(sift.parse(chain, sift.Limits(depth = 3)).isOk)
+  assert(failsWith(chain, sift.Limits(depth = 2), over))
+  assert(sift.parse("@const s 1\nx: [$s]", sift.Limits(depth = 1)).isOk)
+  assert(sift.parse("@const t !t 1\nx: $t", sift.Limits(depth = 1)).isOk)
+  assert(failsWith("@const t !t 1\nx: [$t]", sift.Limits(depth = 1), over))
+  assert(sift.parse("@const t !t 1\nx: [$t]", sift.Limits(depth = 2)).isOk)
+
+@test("expansion limit is exact for direct values, references and defaults")
+countBoundary()
+  val over = "expanded value limit exceeded"
+  // The key, the array and its two items.
+  assert(sift.parse("x: [1 2]", sift.Limits(expandedValues = 4)).isOk)
+  assert(failsWith("x: [1 2]", sift.Limits(expandedValues = 3), over))
+  val ref = "@const a [1 2]\nx: $a"
+  assert(sift.parse(ref, sift.Limits(expandedValues = 4)).isOk)
+  assert(failsWith(ref, sift.Limits(expandedValues = 3), over))
+  val twice = "@const a [1 2]\nx: [$a $a]"
+  assert(sift.parse(twice, sift.Limits(expandedValues = 8)).isOk)
+  assert(failsWith(twice, sift.Limits(expandedValues = 7), over))
+  val nested = "@const a [1 2]\n@const b [$a $a]\nx: $b"
+  assert(sift.parse(nested, sift.Limits(expandedValues = 8)).isOk)
+  assert(failsWith(nested, sift.Limits(expandedValues = 7), over))
+  // A positional value and the three values of the default.
+  val fallback = "@schema a b=[1 2]\n1 _"
+  assert(sift.parse(fallback, sift.Limits(expandedValues = 4)).isOk)
+  assert(failsWith(fallback, sift.Limits(expandedValues = 3), over))
+  val referenced = "@const c [1 2]\n@schema a b=[$c]\n1 _"
+  assert(sift.parse(referenced, sift.Limits(expandedValues = 5)).isOk)
+  assert(failsWith(referenced, sift.Limits(expandedValues = 4), over))
+  val spread = "@schema base = b=[1 2]\n@schema a ...base\n1 _"
+  assert(sift.parse(spread, sift.Limits(expandedValues = 4)).isOk)
+  assert(failsWith(spread, sift.Limits(expandedValues = 3), over))
+  val used = "@schema s = a b=[1 2]\n@use s\n1 _"
+  assert(sift.parse(used, sift.Limits(expandedValues = 4)).isOk)
+  assert(failsWith(used, sift.Limits(expandedValues = 3), over))

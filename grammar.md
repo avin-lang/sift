@@ -47,7 +47,8 @@ raw-char     = ? any Unicode scalar except control other than CR and LF,
                  at a position where three double quotes do not begin ? ;
 
 bare-word    = bare-char+ ;
-bare-char    = ? any Unicode scalar except space, tab, CR, LF, ", #, comma, colon, [, ], { and } ? ;
+bare-char    = ? any Unicode scalar except space, tab, CR, LF, ", #, comma, colon, [, ], {, }
+                 and control ? ;
 bare-string  = ? a bare-word classified as text by section 6 ? ;
 ```
 
@@ -56,6 +57,8 @@ At an opening quote, try the triple delimiter first. A multiline string ends at 
 The escape `\u{hex}` stands for the Unicode scalar value written as one to six hexadecimal digits in either case, so `"\u{41}"`, `"\u{e9}"` and `"\u{1F600}"` are `A`, `é` and `😀`. Reject empty braces, a missing brace, more than six digits, a surrogate code point (U+D800 through U+DFFF) and any value above U+10FFFF.
 
 A control character — U+0000 through U+001F except tab, and U+007F — never appears raw in an ordinary quoted string. Spell LF, CR and tab as `\n`, `\r` and `\t`, and the others as `\u{hex}`. A raw tab is allowed. A multiline string has no escapes: it keeps raw LF, CR and tab, and rejects every other control character, so text containing one needs an ordinary string.
+
+A control character other than tab, CR and LF is never part of a bare word, in key or value position: reject it rather than end the word there. Tab and CR stay separators and LF ends the record. Text containing a control character is written as an ordinary quoted string with the character escaped, such as `"a\u{1}b"`.
 
 **Quote a string** if it is empty, contains an excluded bare character, starts with `!` or `$`, or would resolve to a literal or an error. Quote an initial `@` at the start of a record and a standalone `_` in a positional slot. These rules apply equally to string keys. Quoting is always allowed for string values. A comma is never a separator.
 
