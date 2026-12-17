@@ -106,6 +106,21 @@ typedCanonical()
   assert(p.bytes.toVector == expected.utf8.toVector)
   assertEq(must(sift.codec[Event]().encode(v, canonical = true)), "value: {" + expected.stripSuffix("\n") + "}\n")
 
+@test("canonical real spelling is positional or scientific by length, whatever toString's layout")
+realSpelling()
+  for pair in [
+    ("1e21", "1e21"), ("1e300", "1e300"), ("5e-324", "5e-324"),
+    ("2.220446049250313e-16", "2.220446049250313e-16"), ("-6.02e23", "-6.02e23"),
+    ("1e16", "1e16"), ("9999999999999998.0", "9999999999999998.0"), ("1e-5", "1e-5"),
+    ("0.0001", "1e-4"), ("3.0", "3.0"), ("-0.0", "0.0"), ("100.0", "1e2"), ("10.0", "1e1"), ("12.0", "12.0"),
+    ("1000.0", "1e3"), ("0.00012", "1.2e-4"), ("0.001", "1e-3"), ("0.01", "0.01"), ("-1.5e-7", "-1.5e-7"),
+    ("123456.789", "123456.789"), ("1.7976931348623157e308", "1.7976931348623157e308")
+  ]
+    val expected = "x: " + pair.1 + "\n"
+    val actual = must(sift.canonicalize("x: " + pair.0))
+    assertEq(actual, expected)
+    assertEq(must(sift.canonicalize(actual)), expected)
+
 @test("canonical finite real encodings are stable at binary64 boundaries")
 canonicalFloats()
   for bits in [
