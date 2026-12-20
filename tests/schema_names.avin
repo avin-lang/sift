@@ -10,13 +10,13 @@ schemaSpelling()
   assertEq(must(w.define(fields, "user")), "@schema user = id active:bool\n")
   assertEq(must(w.define(fields)), "@schema id active:bool\n")
   assertEq(must(w.define(Vector.empty[Field]())), "@schema\n")
-  assert(!w.define(Vector.empty[Field](), "empty").isOk)
+  assert(not w.define(Vector.empty[Field](), "empty").isOk)
 
 @test("the first untyped field remains a field even before a typed field")
 anonymousMixed()
   val rows = must(sift.parse("@schema user id:int\nAlice 7"))
   assert(rows(0).get("user") == Some(sift.Text("Alice")))
-  assert(!sift.parse("@schema user id:int\n@use user").isOk)
+  assert(not sift.parse("@schema user id:int\n@use user").isOk)
 
 @test("a named declaration leaves the active layout unchanged until use")
 explicitSelection()
@@ -52,13 +52,13 @@ brokenNames()
     "@schema name = x x"
   ]
     if r.push(s).isOk then fail("accepted " + s)
-  assert(!r.push("@use name").isOk)
+  assert(not r.push("@use name").isOk)
   assert(must(r.push("3")).get.get("ok") == Some(sift.Integer(3)))
 
 private rejects(text: string, message: string)
   sift.parse(text) match
     Ok(_) -> fail("accepted " + text)
-    Err(e) -> if !e.contains(message) then fail("wrong error for " + text + ": " + e)
+    Err(e) -> if not e.contains(message) then fail("wrong error for " + text + ": " + e)
 
 @test("the @name and @- schema markers are errors that point at the = spelling")
 removedMarkers()
@@ -66,7 +66,7 @@ removedMarkers()
   rejects("@schema @- id name:string\n1 Alice", "name a schema with `@schema name = fields`")
   rejects("@schema @user", "name a schema with `@schema name = fields`")
   rejects("@schema @", "name a schema with `@schema name = fields`")
-  assert(!sift.SiftReader().push("@schema @user id:int").isOk)
+  assert(not sift.SiftReader().push("@schema @user id:int").isOk)
 
 @test("a name before a typed field or spread without = is the first field")
 noNameHeuristic()

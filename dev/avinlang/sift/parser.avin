@@ -42,7 +42,7 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
   // Charges one use of `s` at `depth` against the limits. References share a tree in memory, but a
   // consumer can visit every occurrence.
   use(s: Shared, depth: int) -> Result[unit, string]
-    if depth > limits.depth || (s.reach >= 0 && depth + s.reach >= limits.depth)
+    if depth > limits.depth or (s.reach >= 0 and depth + s.reach >= limits.depth)
       return Err("nesting limit exceeded")
     spend(s.size)?
     if s.reach >= 0 then reached(depth + s.reach)
@@ -58,34 +58,34 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
     if depth > deepest then deepest = depth
 
   // Whether the byte at the cursor is `c`.
-  at(c: char) -> bool = pos < size && char(src.byteAt(pos)) == c
+  at(c: char) -> bool = pos < size and char(src.byteAt(pos)) == c
 
   // Whether the byte `ahead` places past the cursor is `c`.
-  peek(ahead: int, c: char) -> bool = pos + ahead < size && char(src.byteAt(pos + ahead)) == c
+  peek(ahead: int, c: char) -> bool = pos + ahead < size and char(src.byteAt(pos + ahead)) == c
 
   // Whether a triple quote starts at the cursor.
-  atTriple -> bool = at('"') && peek(1, '"') && peek(2, '"')
+  atTriple -> bool = at('"') and peek(1, '"') and peek(2, '"')
 
   // Whether a binary literal `b64"` starts at the cursor.
-  atBinary -> bool = at('b') && peek(1, '6') && peek(2, '4') && peek(3, '"')
+  atBinary -> bool = at('b') and peek(1, '6') and peek(2, '4') and peek(3, '"')
 
   eat(c: char) -> bool
-    if !at(c) then return false
+    if not at(c) then return false
     pos += 1
     true
 
   // Skips separators, answering whether there were any.
   space() -> bool
     val start = pos
-    while pos < size && byteClass(src, pos) == SeparatorByte
+    while pos < size and byteClass(src, pos) == SeparatorByte
       pos += 1
     pos > start
 
-  end -> bool = pos == size || at('\n') || at('#')
+  end -> bool = pos == size or at('\n') or at('#')
 
   // Moves past a comment to the LF or the end of the text.
   skipComment()
-    if !at('#') then return
+    if not at('#') then return
     val lf = src.indexOf("\n", pos)
     pos = if lf < 0 then size else lf
 
@@ -98,10 +98,10 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
     while pos < size
       val k = byteClass(src, pos)
       if k == ColonByte
-        if key && !clockColon(src, start, pos) then break
+        if key and not clockColon(src, start, pos) then break
       elif k == ControlByte then return Err(controlInWord(int(src.byteAt(pos))))
       elif k != WordByte then break
-      elif schema && at('=') then break
+      elif schema and at('=') then break
       pos += 1
     Ok(start)
 
@@ -111,16 +111,16 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
 
   // Whether the slot at the cursor is omitted: the record has ended or a bare `_` stands alone.
   omitted -> bool =
-    end || (at('_') && (pos + 1 == size || !continuesWord(byteClass(src, pos + 1))))
+    end or (at('_') and (pos + 1 == size or not continuesWord(byteClass(src, pos + 1))))
 
   // Look only at the first key token. Colons in strings, timestamps and nested objects do not mark
   // a new layout. The lookahead decodes nothing and charges nothing.
   startsFields() -> bool
-    if at('{') || at('[') || at('!') then return false
+    if at('{') or at('[') or at('!') then return false
     val start = pos
     if atBinary then pos += 3
     if at('"')
-      if !skipQuoted()
+      if not skipQuoted()
         pos = start
         return false
     elif scanWord(true).isErr
@@ -144,7 +144,7 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
       if b == '"'
         pos += 1
         return true
-      if b == '\n' || b == '\r' then return false
+      if b == '\n' or b == '\r' then return false
       pos += if b == '\\' then 2 else 1
     false
 
@@ -159,7 +159,7 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
       var i = pos + 3
       while i < close
         val b = src.byteAt(i)
-        if isControl(int(b)) && b != '\n' && b != '\r'
+        if isControl(int(b)) and b != '\n' and b != '\r'
           pos = i
           return Err(
             s"raw control character in a multiline string; use an ordinary string with \\u{${hexText(int(b))}}"
@@ -168,7 +168,7 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
       val text = src.slice(pos + 3, close)
       pos = close + 3
       return Ok(text)
-    if !eat('"') then return Err("expected quote")
+    if not eat('"') then return Err("expected quote")
     val start = pos
     var out: Option[StringWriter] = None
     var run = start
@@ -204,16 +204,16 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
   private unicodeEscape() -> Result[string, string]
     val start = pos
     pos += 2
-    if !eat('{') then return Err("expected { after \\u")
+    if not eat('{') then return Err("expected { after \\u")
     var cp = 0
     var digits = 0
-    while pos < size && isHexDigit(src, pos)
+    while pos < size and isHexDigit(src, pos)
       digits += 1
       if digits > 6 then return Err("\\u escape has more than 6 hex digits")
       cp = cp * 16 + int(hexValue(int(src.byteAt(pos))))
       pos += 1
-    if !at('}')
-      if pos >= size || at('"') || at('\n') then return Err("unterminated \\u escape")
+    if not at('}')
+      if pos >= size or at('"') or at('\n') then return Err("unterminated \\u escape")
       return Err("invalid hex digit in \\u escape")
     if digits == 0 then return Err("empty \\u{} escape")
     pos += 1
@@ -246,10 +246,10 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
       return Ok(Binary(bytes))
     if eat('!')
       val name = word(true)?
-      if !isName(name) || !space() then return Err("invalid tag")
+      if not isName(name) or not space() then return Err("invalid tag")
       reached(depth)
       return Ok(Tagged(name, read(depth + 1)?))
-    if depth >= limits.depth && (at('{') || at('[')) then return Err("nesting limit exceeded")
+    if depth >= limits.depth and (at('{') or at('[')) then return Err("nesting limit exceeded")
     if eat('{')
       reached(depth)
       return fields(depth + 1, true)
@@ -257,9 +257,9 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
       reached(depth)
       val items = Buffer[Value]()
       space()
-      while !eat(']')
+      while not eat(']')
         items.addOne(read(depth + 1)?)
-        if !space() && !at(']') then return Err("expected space or ]")
+        if not space() and not at(']') then return Err("expected space or ]")
       return Ok(SeqValue(items.toVector))
     val start = scanWord(key)?
     if pos == start then return Err("expected value")
@@ -268,17 +268,17 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
   fields(depth: int, nested: bool) -> Result[Value, string]
     val pairs = Buffer[(Value, Value)]()
     space()
-    while !end && !(nested && at('}'))
+    while not end and not (nested and at('}'))
       if pairs.length >= limits.fields then return Err("field limit exceeded")
       val k = read(depth, true)?
-      if !scalarKey(k) then return Err("expected scalar key")
+      if not scalarKey(k) then return Err("expected scalar key")
       if hasKey(pairs, k) then return Err("duplicate key")
       space()
-      if !eat(':') then return Err("expected colon")
+      if not eat(':') then return Err("expected colon")
       space()
       pairs.addOne((k, read(depth)?))
-      if !space() && !end && !(nested && at('}')) then return Err("expected field separator")
-    if nested && !eat('}') then return Err("expected }")
+      if not space() and not end and not (nested and at('}')) then return Err("expected field separator")
+    if nested and not eat('}') then return Err("expected }")
     Ok(Obj(pairs.toVector))
 
 // The character an escape `\` + `e` stands for, or empty for an unknown escape.

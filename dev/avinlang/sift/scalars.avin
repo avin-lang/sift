@@ -37,7 +37,7 @@ impl[N: Integer] SiftDecoder for N
       if long.wrap(x) == n then return Ok(x)
       return Err("integer out of range")
     val big = bigOf(v)?
-    if big < BigInt(N.MinValue) || big > BigInt(N.MaxValue) then return Err("integer out of range")
+    if big < BigInt(N.MinValue) or big > BigInt(N.MaxValue) then return Err("integer out of range")
     var result = N(0)
     val digits = big.toString()
     val negative = digits.byteAt(0) == '-'

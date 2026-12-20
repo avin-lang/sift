@@ -38,7 +38,7 @@ class SiftInput(val source: Reader, val limits: Limits = Limits())
   // chunks is gathered in `held`. A line longer than `limits.recordBytes` bytes fails as soon as the
   // bytes read of it pass that bound, before another chunk is read.
   private readRecord[R](push: (string) -> Result[Option[R], string]) -> Result[Option[R], string]
-    while !done
+    while not done
       if offset == chunk.length
         chunk = source.read(16384).mapErr(e -> e.message)?
         offset = 0
@@ -48,9 +48,9 @@ class SiftInput(val source: Reader, val limits: Limits = Limits())
           if push(takeHeld()?)? is Some(row) then return Ok(Some(row))
       else
         var lf = offset
-        while lf < chunk.length && chunk(lf) != '\n'
+        while lf < chunk.length and chunk(lf) != '\n'
           lf += 1
-        if lf > offset && heldLength + (lf - offset) > limits.recordBytes then return Err("line too large")
+        if lf > offset and heldLength + (lf - offset) > limits.recordBytes then return Err("line too large")
         if lf == chunk.length
           hold(offset, lf)
           offset = lf

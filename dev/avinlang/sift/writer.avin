@@ -19,7 +19,7 @@ private writeQuoted(out: StringWriter, s: string)
   var i = 0
   while i < n
     val e = escapeFor(s.byteAt(i))
-    if !e.isEmpty
+    if not e.isEmpty
       if i > run then out.write(s.slice(run, i))
       out.write(e)
       run = i + 1
@@ -66,7 +66,7 @@ private class Render(var out: StringWriter, val limits: Limits, val canonical: b
       Bool(b) -> out.write(if b then "true" else "false")
       Integer(n) -> out.writeInt(n)
       Float(x) ->
-        if !x.isFinite then return Err("non-finite real")
+        if not x.isFinite then return Err("non-finite real")
         out.write(realText(x, canonical))
       Text(s) -> writeText(out, s)
       Decimal(d) ->
@@ -87,7 +87,7 @@ private class Render(var out: StringWriter, val limits: Limits, val canonical: b
         out.write("[")
         var first = true
         for item in items
-          if !first then out.write(" ")
+          if not first then out.write(" ")
           first = false
           value(item, depth + 1)?
         out.write("]")
@@ -97,7 +97,7 @@ private class Render(var out: StringWriter, val limits: Limits, val canonical: b
         members(pairs, depth + 1)?
         out.write("}")
       Tagged(name, item) ->
-        if !isName(name) then return Err("invalid tag")
+        if not isName(name) then return Err("invalid tag")
         out.write("!")
         out.write(name)
         out.write(" ")
@@ -110,7 +110,7 @@ private class Render(var out: StringWriter, val limits: Limits, val canonical: b
     if canonical then return sortedMembers(pairs, depth)
     var i = 0
     for (k, v) in pairs
-      if !scalarKey(k) then return Err("invalid map key")
+      if not scalarKey(k) then return Err("invalid map key")
       var j = 0
       while j < i
         if pairs(j).0 == k then return Err("duplicate key")
@@ -127,7 +127,7 @@ private class Render(var out: StringWriter, val limits: Limits, val canonical: b
   private sortedMembers(pairs: Vector[(Value, Value)], depth: int) -> Result[unit, string]
     val fields = Buffer[(string, string)]()
     for (k, v) in pairs
-      if !scalarKey(k) then return Err("invalid map key")
+      if not scalarKey(k) then return Err("invalid map key")
       val key = piece(k, depth)?
       fields.addOne((orderKey(k, key), key + ": " + piece(v, depth)?))
     val sorted = fields.toVector.sortBy(p -> p.0)
@@ -152,7 +152,7 @@ private class Render(var out: StringWriter, val limits: Limits, val canonical: b
 
   // Ends the line with LF once its length is within the record limit.
   finish() -> Result[unit, string]
-    if limits.recordBytes < 0 || out.length - start > limits.recordBytes then return Err("record too large")
+    if limits.recordBytes < 0 or out.length - start > limits.recordBytes then return Err("record too large")
     out.write("\n")
     Ok(())
 
@@ -185,25 +185,25 @@ class SiftWriter(val limits: Limits = Limits(), val running: bool = false, val c
     _ -> Err("expected metadata object")
 
   constant(name: string, v: Value) -> Result[string, string]
-    if !isName(name) then return Err("invalid constant name")
+    if not isName(name) then return Err("invalid constant name")
     val r = directiveLine("@const " + name + " ")
     r.value(v, 0)?
     emit(r)
 
   use(name: string) -> Result[string, string]
-    if !isName(name) then return Err("invalid schema name")
+    if not isName(name) then return Err("invalid schema name")
     emit(directiveLine("@use " + name))
 
   define(fields: Vector[Field], name: string = "") -> Result[string, string]
-    if name != "" && !isName(name) then return Err("invalid schema name")
+    if name != "" and not isName(name) then return Err("invalid schema name")
     val r = directiveLine("@schema")
     if name != ""
       r.out.write(" ")
       r.out.write(name)
       r.out.write(" =")
     for f in fields
-      if !isName(f.name) then return Err("invalid field")
-      if f.kind != "" && !fieldKinds.contains(f.kind) then return Err("unknown type " + f.kind)
+      if not isName(f.name) then return Err("invalid field")
+      if f.kind != "" and not fieldKinds.contains(f.kind) then return Err("unknown type " + f.kind)
       r.out.write(" ")
       r.out.write(f.name)
       if f.kind != ""
@@ -234,12 +234,12 @@ class SiftWriter(val limits: Limits = Limits(), val running: bool = false, val c
       return r.finish()
     val cols = state.schema
     val inferred = state.running
-    if checkpoint && !inferred && !cols.isEmpty then return Err("clear the explicit schema before a checkpoint")
-    if cols.isEmpty || (inferred && (!running || checkpoint))
+    if checkpoint and not inferred and not cols.isEmpty then return Err("clear the explicit schema before a checkpoint")
+    if cols.isEmpty or (inferred and (not running or checkpoint))
       return keyed(r, v, pairs)
     if inferred
       // A sole empty map stays keyed, since a standalone {} is an empty record.
-      val soleEmpty = pairs.length == 1 && pairs(0).1 == Obj(Vector.empty[(Value, Value)]())
+      val soleEmpty = pairs.length == 1 and pairs(0).1 == Obj(Vector.empty[(Value, Value)]())
       if soleEmpty then return keyed(r, v, pairs)
       if widened(pairs, cols) is Some(next)
         positional(r, pairs.map(p -> p.1))?
@@ -253,13 +253,13 @@ class SiftWriter(val limits: Limits = Limits(), val running: bool = false, val c
     if pairs.isEmpty then r.out.write("{}") else r.members(pairs, 0)?
     r.finish()?
     val next = if pairs.isEmpty then Vector.empty[Field]() else infer(v)
-    state.restoreLayout(next, !next.isEmpty)
+    state.restoreLayout(next, not next.isEmpty)
     Ok(())
 
   private positional(r: Render, items: Vector[Value]) -> Result[unit, string]
     var first = true
     for item in items
-      if !first then r.out.write(" ")
+      if not first then r.out.write(" ")
       first = false
       r.value(item, 0)?
     r.finish()
@@ -272,9 +272,9 @@ class SiftWriter(val limits: Limits = Limits(), val running: bool = false, val c
     var i = 0
     for f in cols
       val item = pairs(i).1
-      if !(pairs(i).0 is Text(name) && name == f.name) then return None
+      if not (pairs(i).0 is Text(name) and name == f.name) then return None
       val field = f.widen(item)
-      if !field.check(item).isOk then return None
+      if not field.check(item).isOk then return None
       next.addOne(field)
       i += 1
     Some(next.toVector)
@@ -285,7 +285,7 @@ class SiftWriter(val limits: Limits = Limits(), val running: bool = false, val c
     var used = 0
     var first = true
     for f in cols
-      if !first then r.out.write(" ")
+      if not first then r.out.write(" ")
       first = false
       if v.get(f.name) is Some(item)
         used += 1
@@ -303,7 +303,7 @@ write(
     running: bool = false,
     canonical: bool = false
 ) -> Result[string, string]
-  if running && canonical then return Err("canonical and running modes are incompatible")
+  if running and canonical then return Err("canonical and running modes are incompatible")
   val writer = SiftWriter(limits, running, canonical)
   val out = StringWriter()
   for row in rows

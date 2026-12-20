@@ -135,11 +135,11 @@ pullTuples()
 
 // The text of `n` as a field value: native where it fits a long, otherwise `!bigint "digits"`.
 private intText(n: BigInt) -> string =
-  if n < BigInt(long.MinValue) || n > BigInt(long.MaxValue) then "!bigint \"" + n.toString() + "\"" else n.toString()
+  if n < BigInt(long.MinValue) or n > BigInt(long.MaxValue) then "!bigint \"" + n.toString() + "\"" else n.toString()
 
 // Decodes `v: n` as an `N` and answers whether it held `n`.
 private widthHolds[N: SiftDecoder & Integer](n: BigInt) -> bool = sift.decodeAll[PullBox[N]]("v: " + intText(n)) match
-  Ok(rows) -> rows.length == 1 && BigInt(rows(0).v) == n
+  Ok(rows) -> rows.length == 1 and BigInt(rows(0).v) == n
   Err(_) -> false
 
 // Decodes `v: n` as an `N` and answers whether it was refused as out of range.
@@ -150,8 +150,8 @@ private widthRefuses[N: SiftDecoder & Integer](n: BigInt) -> bool = sift.decodeA
 private widthBounds[N: SiftDecoder & Integer]() -> bool
   val lo = BigInt(N.MinValue)
   val hi = BigInt(N.MaxValue)
-  val inside = widthHolds[N](lo) && widthHolds[N](hi) && widthHolds[N](BigInt(0))
-  inside && widthRefuses[N](lo - BigInt(1)) && widthRefuses[N](hi + BigInt(1))
+  val inside = widthHolds[N](lo) and widthHolds[N](hi) and widthHolds[N](BigInt(0))
+  inside and widthRefuses[N](lo - BigInt(1)) and widthRefuses[N](hi + BigInt(1))
 
 @test("typed integers of every width decode at both bounds and refuse one past each")
 pullWidths()
@@ -222,7 +222,7 @@ data PullDefaultVector(a: int, b: Vector[int]) derives SiftEncoder, SiftDecoder
 private pullControls() -> Vector[int]
   val out = Buffer[int]()
   for b in 0 ..< 0x20
-    if b != 9 && b != 10 && b != 13 then out.addOne(b)
+    if b != 9 and b != 10 and b != 13 then out.addOne(b)
   out.addOne(0x7F)
   out.toVector
 
@@ -307,7 +307,7 @@ pullStreamRecovers()
   val plain = sift.SiftReader()
   must(plain.push("x: 1 y: 2"))
   must(plain.push("x: bad y: 2"))
-  assert(r.schema == plain.schema && r.running == plain.running)
+  assert(r.schema == plain.schema and r.running == plain.running)
   assert(failure(r.pushAs[PullPoint]("3 4")) == failure(plain.push("3 4")))
   assert(must(r.pushAs[PullPoint]("y: 4 x: 3")) == Some(PullPoint(3, 4)))
   assert(failure(sift.decodeAll[PullPoint](text)).startsWith("line 2, column "))

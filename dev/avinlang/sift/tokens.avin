@@ -18,11 +18,11 @@ private val PunctuationByte = 4
 private val ControlByte = 5
 
 private classOf(b: int) -> int
-  if b == int(' ') || b == int('\t') || b == int('\r') then return SeparatorByte
+  if b == int(' ') or b == int('\t') or b == int('\r') then return SeparatorByte
   if b == int('\n') then return NewlineByte
   if b == int(':') then return ColonByte
-  if b == int('"') || b == int('#') || b == int(',') then return PunctuationByte
-  if b == int('[') || b == int(']') || b == int('{') || b == int('}') then return PunctuationByte
+  if b == int('"') or b == int('#') or b == int(',') then return PunctuationByte
+  if b == int('[') or b == int(']') or b == int('{') or b == int('}') then return PunctuationByte
   if isControl(b) then return ControlByte
   WordByte
 
@@ -33,7 +33,7 @@ private byteClass(s: string, i: int) -> int = byteClasses(int(s.byteAt(i)))
 
 // Whether a byte of class `k` continues a bare word rather than ending it: a control character
 // continues it only to be rejected.
-private continuesWord(k: int) -> bool = k == WordByte || k == ColonByte || k == ControlByte
+private continuesWord(k: int) -> bool = k == WordByte or k == ColonByte or k == ControlByte
 
 // The error for the raw control character `b` inside a bare word.
 private controlInWord(b: int) -> string
@@ -44,18 +44,18 @@ private byteIs(s: string, i: int, c: char) -> bool = char(s.byteAt(i)) == c
 
 private isDigit(s: string, i: int) -> bool = '0' <= s.byteAt(i) <= '9'
 
-private isSign(s: string, i: int) -> bool = byteIs(s, i, '+') || byteIs(s, i, '-')
+private isSign(s: string, i: int) -> bool = byteIs(s, i, '+') or byteIs(s, i, '-')
 
 // The offset after the ASCII digits starting at `i`, no further than `stop`.
 private skipDigits(s: string, i: int, stop: int) -> int
   var j = i
-  while j < stop && isDigit(s, j)
+  while j < stop and isDigit(s, j)
     j += 1
   j
 
 // Whether the byte `b` is a control character an ordinary quoted string must escape: U+0000 to
 // U+001F except tab, and U+007F.
-private isControl(b: int) -> bool = (b < 0x20 && b != int('\t')) || b == 0x7F
+private isControl(b: int) -> bool = (b < 0x20 and b != int('\t')) or b == 0x7F
 
 // `n` in lowercase hexadecimal without leading zeros, the canonical digits of a `\u{…}` escape.
 private hexText(n: int) -> string
@@ -66,7 +66,7 @@ private hexText(n: int) -> string
   var started = false
   while shift >= 0
     val d = (n >> shift) & 15
-    if d != 0 || started
+    if d != 0 or started
       started = true
       out.write(digits.slice(d, d + 1))
     shift -= 4
@@ -74,16 +74,16 @@ private hexText(n: int) -> string
 
 // The offset after exactly two digits at `i`, or -1.
 private twoDigits(s: string, i: int, stop: int) -> int =
-  if i + 2 <= stop && isDigit(s, i) && isDigit(s, i + 1) then i + 2 else -1
+  if i + 2 <= stop and isDigit(s, i) and isDigit(s, i + 1) then i + 2 else -1
 
 // The offset after a `date-prefix` (grammar.md section 6) starting at `start`, or -1:
 // an optional sign, four or more digits, `-`, two digits, `-`, two digits.
 private dateEnd(s: string, start: int, stop: int) -> int
-  val first = if start < stop && isSign(s, start) then start + 1 else start
+  val first = if start < stop and isSign(s, start) then start + 1 else start
   val year = skipDigits(s, first, stop)
-  if year - first < 4 || year >= stop || !byteIs(s, year, '-') then return -1
+  if year - first < 4 or year >= stop or not byteIs(s, year, '-') then return -1
   val month = twoDigits(s, year + 1, stop)
-  if month < 0 || month >= stop || !byteIs(s, month, '-') then return -1
+  if month < 0 or month >= stop or not byteIs(s, month, '-') then return -1
   twoDigits(s, month + 1, stop)
 
 // Whether a colon after `s[start, stop)` is a clock or offset colon of a timestamp key rather than
@@ -91,35 +91,35 @@ private dateEnd(s: string, start: int, stop: int) -> int
 // a date and clock followed by the sign and hours of an offset.
 private clockColon(s: string, start: int, stop: int) -> bool
   val date = dateEnd(s, start, stop)
-  if date < 0 || date >= stop || !byteIs(s, date, 'T') then return false
+  if date < 0 or date >= stop or not byteIs(s, date, 'T') then return false
   var i = twoDigits(s, date + 1, stop)
   if i < 0 then return false
   if i == stop then return true
-  if !byteIs(s, i, ':') then return false
+  if not byteIs(s, i, ':') then return false
   i = twoDigits(s, i + 1, stop)
   if i < 0 then return false
   if i == stop then return true
   if byteIs(s, i, ':')
     i = twoDigits(s, i + 1, stop)
     if i < 0 then return false
-    if i < stop && byteIs(s, i, '.')
+    if i < stop and byteIs(s, i, '.')
       val fraction = skipDigits(s, i + 1, stop)
       if fraction == i + 1 then return false
       i = fraction
-  i < stop && isSign(s, i) && twoDigits(s, i + 1, stop) == stop
+  i < stop and isSign(s, i) and twoDigits(s, i + 1, stop) == stop
 
 // Checks the offset ending the timestamp word `s[from, stop)`: exactly `Z` or a sign, two hour
 // digits, a colon and two minute digits, at most 23:59 and never zero, which is spelled `Z`.
 private offsetCheck(s: string, from: int, stop: int) -> Result[unit, string]
   if byteIs(s, stop - 1, 'Z') then return Ok(())
   val sign = stop - 6
-  val hourEnd = if sign > from && isSign(s, sign) then twoDigits(s, sign + 1, stop) else -1
-  val shaped = hourEnd == sign + 3 && byteIs(s, hourEnd, ':') && twoDigits(s, sign + 4, stop) == stop
-  if !shaped then return Err("timestamp offset must be Z or ±HH:MM")
+  val hourEnd = if sign > from and isSign(s, sign) then twoDigits(s, sign + 1, stop) else -1
+  val shaped = hourEnd == sign + 3 and byteIs(s, hourEnd, ':') and twoDigits(s, sign + 4, stop) == stop
+  if not shaped then return Err("timestamp offset must be Z or ±HH:MM")
   val hours = (int(s.byteAt(sign + 1)) - int('0')) * 10 + int(s.byteAt(sign + 2)) - int('0')
   val minutes = (int(s.byteAt(sign + 4)) - int('0')) * 10 + int(s.byteAt(sign + 5)) - int('0')
-  if hours > 23 || minutes > 59 then return Err("timestamp offset out of range")
-  if hours == 0 && minutes == 0 then return Err("a zero timestamp offset is spelled Z")
+  if hours > 23 or minutes > 59 then return Err("timestamp offset out of range")
+  if hours == 0 and minutes == 0 then return Err("a zero timestamp offset is spelled Z")
   Ok(())
 
 // What a bare word resolves to under section 6 of grammar.md, before any range check.
@@ -147,8 +147,8 @@ private keyword(s: string, start: int, stop: int) -> Option[Shape] = stop - star
     val b = s.byteAt(start + 1)
     val c = s.byteAt(start + 2)
     val d = s.byteAt(start + 3)
-    if a == 'n' && b == 'u' && c == 'l' && d == 'l' then Some(NullShape)
-    elif a == 't' && b == 'r' && c == 'u' && d == 'e' then Some(TrueShape)
+    if a == 'n' and b == 'u' and c == 'l' and d == 'l' then Some(NullShape)
+    elif a == 't' and b == 'r' and c == 'u' and d == 'e' then Some(TrueShape)
     else None
   5 ->
     val a = s.byteAt(start)
@@ -156,7 +156,7 @@ private keyword(s: string, start: int, stop: int) -> Option[Shape] = stop - star
     val c = s.byteAt(start + 2)
     val d = s.byteAt(start + 3)
     val e = s.byteAt(start + 4)
-    if a == 'f' && b == 'a' && c == 'l' && d == 's' && e == 'e' then Some(FalseShape) else None
+    if a == 'f' and b == 'a' and c == 'l' and d == 's' and e == 'e' then Some(FalseShape) else None
   _ -> None
 
 // The microseconds in one unit of a duration spelled `s[i, stop)`, or 0 when it is no unit.
@@ -165,7 +165,7 @@ private unitScale(s: string, i: int, stop: int) -> long
     if byteIs(s, i, 's') then return 1000000
     if byteIs(s, i, 'm') then return 60000000
     if byteIs(s, i, 'h') then return 3600000000
-  elif stop - i == 2 && byteIs(s, i + 1, 's')
+  elif stop - i == 2 and byteIs(s, i + 1, 's')
     if byteIs(s, i, 'u') then return 1
     if byteIs(s, i, 'm') then return 1000
   0
@@ -176,53 +176,53 @@ private isReal(s: string, start: int, stop: int) -> bool
   val whole = skipDigits(s, i, stop)
   var digits = whole - i
   i = whole
-  val point = i < stop && byteIs(s, i, '.')
+  val point = i < stop and byteIs(s, i, '.')
   if point
     val fraction = skipDigits(s, i + 1, stop)
     digits += fraction - i - 1
     i = fraction
   if digits == 0 then return false
   var exponent = false
-  if i < stop && (byteIs(s, i, 'e') || byteIs(s, i, 'E'))
-    val signed = if i + 1 < stop && isSign(s, i + 1) then i + 2 else i + 1
+  if i < stop and (byteIs(s, i, 'e') or byteIs(s, i, 'E'))
+    val signed = if i + 1 < stop and isSign(s, i + 1) then i + 2 else i + 1
     val past = skipDigits(s, signed, stop)
     if past == signed then return false
     i = past
     exponent = true
-  i == stop && (point || exponent)
+  i == stop and (point or exponent)
 
 // `numeric-like` of grammar.md section 6: sign? digit (digit | '.' | 'e' | 'E' | sign)*.
 private isNumericLike(s: string, start: int, stop: int) -> bool
   val first = if isSign(s, start) then start + 1 else start
-  if first >= stop || !isDigit(s, first) then return false
+  if first >= stop or not isDigit(s, first) then return false
   var i = first + 1
   while i < stop
-    if !(isDigit(s, i) || byteIs(s, i, '.') || byteIs(s, i, 'e') || byteIs(s, i, 'E') || isSign(s, i))
+    if not (isDigit(s, i) or byteIs(s, i, '.') or byteIs(s, i, 'e') or byteIs(s, i, 'E') or isSign(s, i))
       return false
     i += 1
   true
 
 private isHexDigit(s: string, i: int) -> bool
   val b = s.byteAt(i)
-  '0' <= b <= '9' || 'a' <= b <= 'f' || 'A' <= b <= 'F'
+  '0' <= b <= '9' or 'a' <= b <= 'f' or 'A' <= b <= 'F'
 
 // The shape of the nonempty bare word `s[start, stop)`, trying the literal classes in the priority
 // order of grammar.md section 6, step 3, then the rejections of step 4.
 private shape(s: string, start: int, stop: int) -> Shape
   if keyword(s, start, stop) is Some(k) then return k
-  if stop - start >= 2 && byteIs(s, start, '0') && byteIs(s, start + 1, 'x')
+  if stop - start >= 2 and byteIs(s, start, '0') and byteIs(s, start + 1, 'x')
     var i = start + 2
-    while i < stop && isHexDigit(s, i)
+    while i < stop and isHexDigit(s, i)
       i += 1
-    return if i == stop && stop > start + 2 then HexShape else BadHexShape
+    return if i == stop and stop > start + 2 then HexShape else BadHexShape
   val first = if isSign(s, start) then start + 1 else start
   val whole = skipDigits(s, first, stop)
   if whole > first
     if whole == stop then return IntegerShape
-    if byteIs(s, whole, 'd') && whole + 1 == stop then return DecimalShape
+    if byteIs(s, whole, 'd') and whole + 1 == stop then return DecimalShape
     if byteIs(s, whole, '.')
       val fraction = skipDigits(s, whole + 1, stop)
-      if fraction > whole + 1 && fraction + 1 == stop && byteIs(s, fraction, 'd') then return DecimalShape
+      if fraction > whole + 1 and fraction + 1 == stop and byteIs(s, fraction, 'd') then return DecimalShape
     if unitScale(s, whole, stop) > 0 then return DurationShape(whole)
     val date = dateEnd(s, start, stop)
     if date >= 0 then return DateShape(date)
@@ -255,7 +255,7 @@ private hexValue(b: int) -> long
 
 // The text `s[start, stop)`, sharing `s` when that is all of it.
 private textAt(s: string, start: int, stop: int) -> string =
-  if start == 0 && stop == s.byteLength then s else s.slice(start, stop)
+  if start == 0 and stop == s.byteLength then s else s.slice(start, stop)
 
 // The value of the nonempty bare word `s[start, stop)`, or why it is no valid literal. Only a string,
 // a decimal, a real or a date-like word allocates text.
@@ -302,8 +302,8 @@ private literal(s: string, start: int, stop: int) -> Result[Value, string] = sha
 // as the same text.
 private isBare(s: string) -> bool
   val n = s.byteLength
-  if n == 0 || byteIs(s, 0, '@') || byteIs(s, 0, '$') || byteIs(s, 0, '!') then return false
-  if n == 1 && byteIs(s, 0, '_') then return false
+  if n == 0 or byteIs(s, 0, '@') or byteIs(s, 0, '$') or byteIs(s, 0, '!') then return false
+  if n == 1 and byteIs(s, 0, '_') then return false
   var i = 0
   while i < n
     if byteClass(s, i) != WordByte then return false
@@ -317,14 +317,14 @@ isName(s: string) -> bool
   var i = 0
   while i < n
     val b = s.byteAt(i)
-    val letter = 'a' <= b <= 'z' || 'A' <= b <= 'Z' || b == '_'
-    val later = '0' <= b <= '9' || b == '.' || b == '-'
-    if !(letter || (i > 0 && later)) then return false
+    val letter = 'a' <= b <= 'z' or 'A' <= b <= 'Z' or b == '_'
+    val later = '0' <= b <= '9' or b == '.' or b == '-'
+    if not (letter or (i > 0 and later)) then return false
     i += 1
   true
 
 // `integer` of grammar.md section 4: an optional sign and one or more digits.
 private isIntegerText(s: string) -> bool
   val n = s.byteLength
-  val first = if n > 0 && isSign(s, 0) then 1 else 0
-  first < n && skipDigits(s, first, n) == n
+  val first = if n > 0 and isSign(s, 0) then 1 else 0
+  first < n and skipDigits(s, first, n) == n

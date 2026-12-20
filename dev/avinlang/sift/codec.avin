@@ -118,7 +118,7 @@ impl[A: SiftEncoder] SiftEncoder for Option[A]
   toSift() -> Value = self match
     Some(x) ->
       val item = x.toSift()
-      if item == Null || item is Tagged("some", _) then Tagged("some", item) else item
+      if item == Null or item is Tagged("some", _) then Tagged("some", item) else item
     None -> Null
 
 impl[A: SiftDecoder] SiftDecoder for Option[A]
@@ -156,7 +156,7 @@ impl ShapeVisitor for Collect
 
 impl Collect
   field[F: SiftEncoder](f: FieldShape, value: F) -> Collect
-    if !f.has(SiftOmit) then fields.addOne((Text(key(f)), value.toSift()))
+    if not f.has(SiftOmit) then fields.addOne((Text(key(f)), value.toSift()))
     self
 
 // The derived decoder reads the object as the text comes. A type of several variants names its
@@ -177,7 +177,7 @@ private class Fields(val r: SiftPull)
 
 impl ShapeBuilder[string] for Fields
   variant(t: TypeShape) -> Result[int, string]
-    if !r.atObject()? then return Err("expected object")
+    if not r.atObject()? then return Err("expected object")
     if t.variantCount == 1
       r.beginObject()?
       return claim(t.variants(0), false, "")
@@ -197,7 +197,7 @@ impl ShapeBuilder[string] for Fields
       var tries = 0
       while tries < n
         if i >= n then i = 0
-        if live(i) && keys(i) == name
+        if live(i) and keys(i) == name
           expect = i + 1
           return Ok(Some(v.fields(i).index))
         i += 1
@@ -211,16 +211,16 @@ impl Fields
   // Takes `v`'s wire names, refusing a variant whose fields claim one name twice or claim `tag`.
   private claim(v: VariantShape, tagged: bool, tag: string) -> Result[int, string]
     val n = v.fields.length
-    live = Array.tabulate[bool](n, i -> !v.fields(i).has(SiftOmit))
+    live = Array.tabulate[bool](n, i -> not v.fields(i).has(SiftOmit))
     keys = Array.tabulate[string](n, i -> if live(i) then key(v.fields(i)) else "")
     var i = 0
     while i < n
       if live(i)
         val name = keys(i)
-        if tagged && name == tag then return Err("ambiguous field " + name)
+        if tagged and name == tag then return Err("ambiguous field " + name)
         var j = 0
         while j < i
-          if live(j) && keys(j) == name then return Err("ambiguous field " + name)
+          if live(j) and keys(j) == name then return Err("ambiguous field " + name)
           j += 1
       i += 1
     Ok(v.index)
@@ -243,7 +243,7 @@ impl SiftDecoder for byte
     _ -> Err("expected binary")
   static decode(r: SiftPull) -> Result[byte, string]
     if r.value()? is Integer(n)
-      if n >= 0 && n <= 255 then return Ok(byte(int(n)))
+      if n >= 0 and n <= 255 then return Ok(byte(int(n)))
     Err("expected byte in 0..255")
 
 impl SiftEncoder for char

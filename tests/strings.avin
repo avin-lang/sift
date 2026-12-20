@@ -15,7 +15,7 @@ private errorOf(text: string) -> string = sift.parse(text) match
 
 private refuses(text: string, message: string)
   val e = errorOf(text)
-  if !e.contains(message) then fail("wrong error for " + text + ": " + e)
+  if not e.contains(message) then fail("wrong error for " + text + ": " + e)
 
 private ch(b: int) -> string = char(b).toString()
 
@@ -31,7 +31,7 @@ private controls() -> Vector[int]
 // `b` (below 256) in lowercase hex without leading zeros.
 private hex(b: int) -> string
   val digits = "0123456789abcdef"
-  val low = digits.slice(b % 16, b % 16 + 1)
+  val low = digits.slice(b rem 16, b rem 16 + 1)
   if b < 16 then low else digits.slice(b / 16, b / 16 + 1) + low
 
 // The escape the writer uses for the control character `b`.
@@ -100,7 +100,7 @@ escapedControls()
 multilineControls()
   assert(fieldX("x: \"\"\"a\r\n\tb\"\"\"") == Ok(sift.Text("a\r\n\tb")))
   for b in controls()
-    if b != int('\n') && b != int('\r') && b != int('\t')
+    if b != int('\n') and b != int('\r') and b != int('\t')
       refuses("x: \"\"\"a" + ch(b) + "b\"\"\"", "raw control character in a multiline string")
   refuses("x: \"\"\"line one\n" + ch(27) + "\"\"\"", "\\u{1b}")
 
@@ -115,12 +115,12 @@ writerControls()
       var i = 0
       while i < out.byteLength - 1
         val c = int(out.byteAt(i))
-        if c < 32 || c == 127 then fail(s"raw control byte $c in $out")
+        if c < 32 or c == 127 then fail(s"raw control byte $c in $out")
         i += 1
       assert(out.contains("\"a" + esc + "b\""))
       val back = must(sift.parse(out))(0)
       assert(back.get("x") == Some(sift.Text(s)))
       assert(back.get(s) == Some(sift.Integer(1)))
-      if !canonical then assert(back == row)
+      if not canonical then assert(back == row)
   val bare = sift.Obj([(sift.Text("x"), sift.Text("a" + ch(1)))])
   assertEq(must(sift.write([bare])), "x: \"a\\u{1}\"\n")

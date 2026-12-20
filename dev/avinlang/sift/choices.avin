@@ -36,7 +36,7 @@ private openTuple(r: SiftPull, n: int) -> Result[unit, string] =
 
 // The tuple's part `i` of `n`, decoded to an `A`.
 private part[A: SiftDecoder](r: SiftPull, i: int, n: int) -> Result[A, string]
-  if !r.nextItem()? then return Err(s"expected array of $n")
+  if not r.nextItem()? then return Err(s"expected array of $n")
   A.decode(r).mapErr(e -> s"[$i] $e")
 
 // Closes the array of an `n`-part tuple, which must hold no more.

@@ -14,23 +14,23 @@ private realText(x: real, canonical: bool) -> string
   // scientific depending on the magnitude; the layout here is rebuilt from them either way.
   val text = x.toString()
   val negative = byteIs(text, 0, '-')
-  if x == 0.0 then return if !canonical && negative then "-0.0" else "0.0"
+  if x == 0.0 then return if not canonical and negative then "-0.0" else "0.0"
   val raw = if negative then text.sliceFrom(1) else text
   var digits = ""
   var whole = 0
   var seenDot = false
   var at = 0
   var shift = 0
-  while at < raw.byteLength && !byteIs(raw, at, 'e')
+  while at < raw.byteLength and not byteIs(raw, at, 'e')
     if byteIs(raw, at, '.') then seenDot = true
     else
       digits += raw.slice(at, at + 1)
-      if !seenDot then whole += 1
+      if not seenDot then whole += 1
     at += 1
   if at < raw.byteLength
     at += 1
     val minus = byteIs(raw, at, '-')
-    if minus || byteIs(raw, at, '+') then at += 1
+    if minus or byteIs(raw, at, '+') then at += 1
     while at < raw.byteLength
       shift = shift * 10 + (int(raw.byteAt(at)) - int('0'))
       at += 1

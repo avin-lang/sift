@@ -5,7 +5,7 @@ private itemsOf[A: SiftEncoder](items: Iterable[A]) -> Value =
 
 // The array `r` holds next, each item decoded to an `A` into `out`.
 private decodeItems[A: SiftDecoder, C](r: SiftPull, out: Builder[A, C]) -> Result[C, string]
-  if !r.beginArray()? then return Err("expected array")
+  if not r.beginArray()? then return Err("expected array")
   var i = 0
   while r.nextItem()?
     A.decode(r) match
@@ -18,7 +18,7 @@ private entriesOf[K: SiftEncoder, A: SiftEncoder](items: Iterator[(K, A)]) -> Va
   val pairs = Buffer[(Value, Value)]()
   for (k, x) in items
     pairs.addOne((k.toSift(), x.toSift()))
-  if pairs.exists(p -> !scalarKey(p.0))
+  if pairs.exists(p -> not scalarKey(p.0))
     return Tagged("entries", SeqValue(pairs.toVector.map(p -> SeqValue([p.0, p.1]))))
   Obj(pairs.toVector)
 
@@ -35,11 +35,11 @@ private entriesInto[
       out.addOne(entry[K, A](r, i)?)
       i += 1
   elif r.tag()? == Some("entries")
-    if !r.beginArray()? then return Err("expected map")
+    if not r.beginArray()? then return Err("expected map")
     while r.nextItem()?
-      if !r.beginArray()? || !r.nextItem()? then return Err("expected pair")
+      if not r.beginArray()? or not r.nextItem()? then return Err("expected pair")
       val k = K.decode(r).mapErr(e -> s"key[$i] $e")?
-      if !r.nextItem()? then return Err("expected pair")
+      if not r.nextItem()? then return Err("expected pair")
       val x = A.decode(r).mapErr(e -> s"value[$i] $e")?
       if r.nextItem()? then return Err("expected pair")
       out.addOne((k, x))

@@ -17,20 +17,20 @@ tagDepth()
   val shallow = "x: !a 1"
   val deep = "x: !a !b 1"
   assertEq(must(sift.write(must(sift.parse(shallow, limits)), limits)), shallow + "\n")
-  assert(!sift.parse(deep, limits).isOk)
+  assert(not sift.parse(deep, limits).isOk)
   assert(sift.write(must(sift.parse(deep)), limits) == Err("nesting limit exceeded"))
 
 @test("tag nesting through reused constants counts each layer")
 tagReferences()
   val input = "@const a !a 1\nx: !b $a"
-  assert(!sift.parse(input, sift.Limits(depth = 1)).isOk)
+  assert(not sift.parse(input, sift.Limits(depth = 1)).isOk)
   assertEq(must(sift.write(must(sift.parse(input, sift.Limits(depth = 2))))), "x: !b !a 1\n")
 
 @test("a triple-quoted opening needs space for another physical line")
 openingLimit()
   val start = "x: \"\"\"abc"
   val r = sift.SiftReader(sift.Limits(recordBytes = start.byteLength))
-  assert(!r.push(start).isOk)
+  assert(not r.push(start).isOk)
   assert(r.finish().isOk)
 
 @test("multiline overflow discards all fragments before a known new boundary")
@@ -38,7 +38,7 @@ discardPartial()
   for middle in ["123456", "1234567"]
     val r = sift.SiftReader(sift.Limits(recordBytes = 13))
     must(r.push("x: \"\"\""))
-    assert(!r.push(middle).isOk)
+    assert(not r.push(middle).isOk)
     assert(r.finish().isOk)
     assert(must(r.push("y: 3")).get.get("y") == Some(sift.Integer(3)))
 
@@ -46,7 +46,7 @@ discardPartial()
 closingLimit()
   val r = sift.SiftReader(sift.Limits(recordBytes = 12))
   must(r.push("x: \"\"\""))
-  assert(!r.push("abc\"\"\"").isOk)
+  assert(not r.push("abc\"\"\"").isOk)
   assert(r.finish().isOk)
   assert(must(r.push("x: 2")).get.get("x") == Some(sift.Integer(2)))
 
@@ -76,7 +76,7 @@ badMultiline()
   val r = sift.SiftReader()
   must(r.push("@schema old:bool"))
   must(r.push("@schema temp = n:int=\"\"\"bad"))
-  assert(!r.push("default\"\"\"").isOk)
+  assert(not r.push("default\"\"\"").isOk)
   assert(must(r.push("true")).get.get("old") == Some(sift.Bool(true)))
   must(r.push("@schema temp = n:int=3"))
   must(r.push("@use temp"))

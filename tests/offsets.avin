@@ -10,7 +10,7 @@ private stamp(text: string) -> Result[Value, string]
 private offsetError(text: string, message: string)
   sift.parse("x: " + text) match
     Ok(_) -> fail("accepted " + text)
-    Err(e) -> if !e.contains(message) then fail("wrong error for " + text + ": " + e)
+    Err(e) -> if not e.contains(message) then fail("wrong error for " + text + ": " + e)
 
 @test("a timestamp offset is Z or a signed HH:MM")
 offsetForms()
@@ -36,9 +36,9 @@ offsetErrors()
   offsetError("2024-02-29T12:00", "timestamp offset must be Z or ±HH:MM")
   offsetError("2024-02-29T12:00+24:00", "timestamp offset out of range")
   offsetError("2024-02-29T12:00+05:60", "timestamp offset out of range")
-  assert(!sift.parse("2024-02-29T12:30+0530: login").isOk)
-  assert(!sift.parse("2024-02-29T12:30+00:00: login").isOk)
-  assert(!sift.parse("@schema at:timestamp\n2024-02-29T12:30+0530").isOk)
+  assert(not sift.parse("2024-02-29T12:30+0530: login").isOk)
+  assert(not sift.parse("2024-02-29T12:30+00:00: login").isOk)
+  assert(not sift.parse("@schema at:timestamp\n2024-02-29T12:30+0530").isOk)
 
 @test("the writer and canonical form spell every timestamp in UTC with Z")
 offsetWriting()

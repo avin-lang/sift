@@ -61,7 +61,7 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
   isNull() -> Result[bool, string]
     resolve()?
     if pending == InTree then return Ok(tree == Null)
-    if pending != AtCursor || !c.at('n') then return Ok(false)
+    if pending != AtCursor or not c.at('n') then return Ok(false)
     val start = c.pos
     var found = false
     if c.scanWord(keyMode) is Ok(begin) then found = literal(c.src, begin, c.pos) is Ok(Null)
@@ -74,7 +74,7 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
     if pending == InTree
       if tree is Tagged(name, _) then return Ok(Some(name))
       return Ok(None)
-    if pending != AtCursor || !c.at('!') then return Ok(None)
+    if pending != AtCursor or not c.at('!') then return Ok(None)
     val start = c.pos
     c.pos += 1
     val name = c.word(true)?
@@ -91,11 +91,11 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
         tagged = true
         return Ok(Some(name))
       return Ok(None)
-    if pending != AtCursor || !c.at('!') then return Ok(None)
+    if pending != AtCursor or not c.at('!') then return Ok(None)
     c.spend(1)?
     c.pos += 1
     val name = c.word(true)?
-    if !isName(name) || !c.space() then return Err("invalid tag")
+    if not isName(name) or not c.space() then return Err("invalid tag")
     depth += 1
     tagged = true
     Ok(Some(name))
@@ -116,9 +116,9 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
   // Reads past the next value. Where it is an entry's value, its key must differ from every other
   // key read past in that object.
   skip() -> Result[unit, string]
-    if !frames.isEmpty
+    if not frames.isEmpty
       val f = frames(frames.length - 1)
-      if f.state == 2 && (f.kind == KeyedRecord || f.kind == Braced || f.kind == TreeObject)
+      if f.state == 2 and (f.kind == KeyedRecord or f.kind == Braced or f.kind == TreeObject)
         val seen = f.skipped.getOrElse(Buffer[Value]())
         if seen.contains(f.key) then return Err("duplicate key")
         seen.addOne(f.key)
@@ -139,7 +139,7 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
     if pending == WholeRecord
       open(if mode == PositionalMode then Positional else KeyedRecord, 0, "map")
       return Ok(true)
-    if pending != AtCursor || !c.at('{') then return Ok(false)
+    if pending != AtCursor or not c.at('{') then return Ok(false)
     c.spend(1)?
     if depth >= c.limits.depth then return Err("nesting limit exceeded")
     c.pos += 1
@@ -157,7 +157,7 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
         f.source = tree
         return Ok(true)
       return Ok(false)
-    if pending != AtCursor || !c.at('[') then return Ok(false)
+    if pending != AtCursor or not c.at('[') then return Ok(false)
     c.spend(1)?
     if depth >= c.limits.depth then return Err("nesting limit exceeded")
     c.pos += 1
@@ -184,7 +184,7 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
   // its value; false, closing the object, after its last entry. A positional row's keys are its
   // layout's field names. Repeated keys are the caller's to find.
   nextKey() -> Result[bool, string]
-    if !advance()? then return Ok(false)
+    if not advance()? then return Ok(false)
     val f = frames(frames.length - 1)
     if f.kind == Positional
       f.state = 1
@@ -231,7 +231,7 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
   // reads the object whole, the tree standing as the next value in its place.
   private variantName(key: string) -> Result[Option[string], string]
     resolve()?
-    if pending == AtCursor || pending == WholeRecord && mode == KeyedMode
+    if pending == AtCursor or pending == WholeRecord and mode == KeyedMode
       val start = c.pos
       val first = firstEntry(key)
       c.pos = start
@@ -261,7 +261,7 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
       c.space()
     if plainText(true) != Some(key) then return None
     c.space()
-    if !c.eat(':') then return None
+    if not c.eat(':') then return None
     c.space()
     plainText(false)
 
@@ -283,7 +283,7 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
     if pending == NoValue then return Err("no value to read")
     if pending != AtCursor then return Ok(())
     if depth > c.limits.depth then return Err("nesting limit exceeded")
-    if !c.at('$') then return Ok(())
+    if not c.at('$') then return Ok(())
     c.pos += 1
     val name = c.word(keyMode)?
     if c.constants.get(name) is Some(s)
@@ -315,17 +315,17 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
     clearPending()?
     if frames.isEmpty then return Err("no object is open")
     val f = frames(frames.length - 1)
-    if f.kind == KeyedRecord || f.kind == Braced
-      if f.kind == Braced && c.eat('}') || f.kind == KeyedRecord && c.end
+    if f.kind == KeyedRecord or f.kind == Braced
+      if f.kind == Braced and c.eat('}') or f.kind == KeyedRecord and c.end
         close()?
         return Ok(false)
-      if f.kind == Braced && c.end then return Err("expected }")
+      if f.kind == Braced and c.end then return Err("expected }")
       if f.count >= c.limits.fields then return Err("field limit exceeded")
       f.count += 1
       return Ok(true)
     if f.kind == Positional
       if f.index < layout.length then return Ok(true)
-      if !c.end then return Err("extra positional value")
+      if not c.end then return Err("extra positional value")
       close()?
       return Ok(false)
     if f.kind == TreeObject
@@ -352,7 +352,7 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
     val field = layout(f.index)
     f.state = 2
     if c.omitted
-      if !c.end then c.pos += 1
+      if not c.end then c.pos += 1
       if field.fallback is Some(v)
         // A default was read at depth 0 within the limits; only its expansion counts again.
         c.spend(costs(f.index))?
@@ -383,30 +383,30 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
         if f.source is Obj(entries) then tree = entries(f.index).1
         pending = InTree
         return Ok(())
-      if k == "map" || k == "array" || k == "tag" then return Err("expected scalar key")
+      if k == "map" or k == "array" or k == "tag" then return Err("expected scalar key")
       if f.kind == KeyedRecord
         if v is Text(name) then names.addOne(name) else textKeys = false
       c.space()
-      if !c.eat(':') then return Err("expected colon")
+      if not c.eat(':') then return Err("expected colon")
       c.space()
       pending = AtCursor
       depth = f.depth
       keyMode = false
       return Ok(())
     f.state = 0
-    if f.kind == KeyedRecord || f.kind == Braced
+    if f.kind == KeyedRecord or f.kind == Braced
       if f.kind == KeyedRecord then kinds.addOne(k)
-      if !c.space() && !c.end && !(f.kind == Braced && c.at('}')) then return Err("expected field separator")
+      if not c.space() and not c.end and not (f.kind == Braced and c.at('}')) then return Err("expected field separator")
     elif f.kind == Positional
-      if !f.fallback
+      if not f.fallback
         val declared = layout(f.index)
         val field = if inferred then widenKind(declared, k) else declared
-        if !acceptsKind(field, k) then return Err(s"${field.name} expected ${field.kind}, got $k")
+        if not acceptsKind(field, k) then return Err(s"${field.name} expected ${field.kind}, got $k")
         if inferred then widened.addOne(field)
       f.index += 1
-      if !c.space() && !c.end then return Err("expected space")
+      if not c.space() and not c.end then return Err("expected space")
     elif f.kind == Bracketed
-      if !c.space() && !c.at(']') then return Err("expected space or ]")
+      if not c.space() and not c.at(']') then return Err("expected space or ]")
     else f.index += 1
     Ok(())
 
@@ -426,18 +426,18 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
 
   // Reads past whatever of the record its decoder left unread, so the whole record is checked.
   private finish() -> Result[unit, string]
-    while pending != NoValue || !frames.isEmpty
+    while pending != NoValue or not frames.isEmpty
       if pending != NoValue then skip()?
       else
         val f = frames(frames.length - 1)
-        if f.kind == Bracketed || f.kind == TreeArray then nextItem()? else nextKey()?
+        if f.kind == Bracketed or f.kind == TreeArray then nextItem()? else nextKey()?
     Ok(())
 
   // The layout this record leaves for the next one, and whether it is running.
   private layoutAfter() -> Vector[Field]
     if mode == PositionalMode then return if inferred then widened.toVector else layout
     if whole is Some(row) then return infer(row)
-    if !textKeys then return Vector.empty[Field]()
+    if not textKeys then return Vector.empty[Field]()
     val fields = Buffer[Field]()
     var i = 0
     while i < names.length
@@ -446,16 +446,16 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
     fields.toVector
 
 // The kind a running layout infers from a value of kind `k`.
-private runningKind(k: string) -> string = if k == "int" || k == "real" then "number" else k
+private runningKind(k: string) -> string = if k == "int" or k == "real" then "number" else k
 
 // `Field.check`, from the kind of the value alone.
 private acceptsKind(f: Field, k: string) -> bool =
-  f.kind == "" || f.kind == k || (f.nullable && k == "null") || (f.kind == "number" && runningKind(k) == "number")
+  f.kind == "" or f.kind == k or (f.nullable and k == "null") or (f.kind == "number" and runningKind(k) == "number")
 
 // `Field.widen`, from the kind of the value alone.
 private widenKind(f: Field, k: string) -> Field
-  if f.kind == "null" && k != "null" then return Field(f.name, runningKind(k), true)
-  if k == "null" && f.kind != "null" then return Field(f.name, f.kind, true)
+  if f.kind == "null" and k != "null" then return Field(f.name, runningKind(k), true)
+  if k == "null" and f.kind != "null" then return Field(f.name, f.kind, true)
   f
 
 // A pull reader over a value tree.
@@ -474,18 +474,18 @@ impl SiftReader
     val start = c.pos
     c.startRecord()
     c.space()
-    if c.end || c.at('@')
+    if c.end or c.at('@')
       c.pos = start
       nextRecord(c)?
       return Ok(None)
     var mode = PositionalMode
-    if active.isEmpty || implicitLayout
-      if c.at('{') && c.peek(1, '}')
+    if active.isEmpty or implicitLayout
+      if c.at('{') and c.peek(1, '}')
         val brace = c.pos
         c.pos += 2
         c.space()
         if c.end then mode = KeyedMode else c.pos = brace
-      if mode != KeyedMode && (active.isEmpty || c.startsFields()) then mode = KeyedMode
+      if mode != KeyedMode and (active.isEmpty or c.startsFields()) then mode = KeyedMode
     val p = SiftPull(c, WholeRecord, Null)
     p.mode = mode
     p.layout = active
@@ -500,7 +500,7 @@ impl SiftReader
         active = next
         if mode == KeyedMode
           activeCosts = Vector.empty[int]()
-          implicitLayout = !next.isEmpty
+          implicitLayout = not next.isEmpty
         c.skipComment()
         Ok(Some(Ok(x)))
       Err(e) ->

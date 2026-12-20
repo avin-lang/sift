@@ -4,13 +4,13 @@ data Field(name: string, kind: string = "", nullable: bool = false, fallback: Op
 
 impl Field
   check(v: Value) -> Result[Value, string]
-    if kind == "" || kind == v.kind || (nullable && v == Null) then return Ok(v)
-    if kind == "number" && inferredKind(v) == "number" then return Ok(v)
+    if kind == "" or kind == v.kind or (nullable and v == Null) then return Ok(v)
+    if kind == "number" and inferredKind(v) == "number" then return Ok(v)
     Err(s"$name expected $kind, got ${v.kind}")
 
   widen(v: Value) -> Field
-    if kind == "null" && v != Null then return Field(name, inferredKind(v), true)
-    if v == Null && kind != "null" then return Field(name, kind, true)
+    if kind == "null" and v != Null then return Field(name, inferredKind(v), true)
+    if v == Null and kind != "null" then return Field(name, kind, true)
     self
 
 private inferredKind(v: Value) -> string = v match
@@ -35,16 +35,16 @@ private val fieldKinds: Vector[string] = [
 
 // Whether a schema token is a spread `...name` of another schema's fields.
 private isSpread(token: string) -> bool =
-  token.byteLength >= 3 && token.byteAt(0) == '.' && token.byteAt(1) == '.' && token.byteAt(2) == '.'
+  token.byteLength >= 3 and token.byteAt(0) == '.' and token.byteAt(1) == '.' and token.byteAt(2) == '.'
 
 // A schema field and the expansion cost of its default, 0 when it has none.
 private column(c: Cursor, token: string) -> Result[(Field, int), string]
   val parts = token.stripSuffix("?").split(":")
-  if parts.length > 2 || !isName(parts(0)) then return Err("invalid field " + token)
+  if parts.length > 2 or not isName(parts(0)) then return Err("invalid field " + token)
   val kind = if parts.length == 2 then parts(1) else ""
-  if parts.length == 2 && !fieldKinds.contains(kind) then return Err("unknown type " + kind)
+  if parts.length == 2 and not fieldKinds.contains(kind) then return Err("unknown type " + kind)
   val f = Field(parts(0), kind, token.endsWith("?"))
-  if !c.eat('=') then return Ok((f, 0))
+  if not c.eat('=') then return Ok((f, 0))
   val s = c.readShared()?
   Ok((Field(f.name, kind, f.nullable, Some(f.check(s.value)?)), s.size))
 
@@ -96,11 +96,11 @@ class SiftReader(val limits: Limits = Limits())
     val start = c.pos
     val first = c.word(false, true)?
     val separated = c.space()
-    if first.byteLength > 0 && first.byteAt(0) == '@'
+    if first.byteLength > 0 and first.byteAt(0) == '@'
       return Err("invalid schema field " + first + "; name a schema with `@schema name = fields`")
-    if separated && c.eat('=')
-      if !isName(first) then return Err("invalid schema name")
-      if !c.space() then return Err("expected space after schema =")
+    if separated and c.eat('=')
+      if not isName(first) then return Err("invalid schema name")
+      if not c.space() then return Err("expected space after schema =")
       return Ok(first)
     c.pos = start
     Ok("")
@@ -109,7 +109,7 @@ class SiftReader(val limits: Limits = Limits())
     val name = schemaName(c)?
     val cols = Buffer[Field]()
     val costs = Buffer[int]()
-    while !c.end
+    while not c.end
       val token = c.word(false, true)?
       if token == "" then return Err("expected schema field")
       if isSpread(token)
@@ -130,9 +130,9 @@ class SiftReader(val limits: Limits = Limits())
         cols.addOne(f)
         costs.addOne(cost)
       if cols.length > limits.fields then return Err("schema too large")
-      if !c.space() && !c.end then return Err("expected space")
+      if not c.space() and not c.end then return Err("expected space")
     if name != ""
-      if cols.length == 0 || schemas.contains(name) then return Err("empty or duplicate schema")
+      if cols.length == 0 or schemas.contains(name) then return Err("empty or duplicate schema")
       if schemas.size >= limits.definitions then return Err("schema limit exceeded")
       schemas = schemas.updated(name, cols.toVector)
       schemaCosts = schemaCosts.updated(name, costs.toVector)
@@ -144,24 +144,24 @@ class SiftReader(val limits: Limits = Limits())
 
   private directive(c: Cursor) -> Result[unit, string]
     val op = c.word()?
-    if !c.space() && !c.end then return Err("expected space after directive")
+    if not c.space() and not c.end then return Err("expected space after directive")
     if op == "@schema" then return define(c)
     if op == "@meta"
       info = c.fields(0, false)?
       return Ok(())
     val name = c.word()?
-    if !c.space() && !c.end then return Err("expected space after name")
+    if not c.space() and not c.end then return Err("expected space after name")
     if op == "@const"
-      if !isName(name) || constants.contains(name) then return Err("invalid or duplicate constant")
+      if not isName(name) or constants.contains(name) then return Err("invalid or duplicate constant")
       if constants.size >= limits.definitions then return Err("constant limit exceeded")
       val s = c.readShared()?
       c.space()
-      if !c.end then return Err("extra constant input")
+      if not c.end then return Err("extra constant input")
       constants = constants.updated(name, s)
       c.constants = constants
       return Ok(())
-    if !c.end then return Err("unexpected directive input")
-    if op == "@version" && name == "1" then return Ok(())
+    if not c.end then return Err("unexpected directive input")
+    if op == "@version" and name == "1" then return Ok(())
     if op == "@use"
       if schemas.get(name) is Some(fs)
         active = fs
@@ -179,8 +179,8 @@ class SiftReader(val limits: Limits = Limits())
     if c.at('@')
       directive(c)?
       return Ok(None)
-    if active.isEmpty || implicitLayout
-      if c.at('{') && c.peek(1, '}')
+    if active.isEmpty or implicitLayout
+      if c.at('{') and c.peek(1, '}')
         val start = c.pos
         c.pos += 2
         c.space()
@@ -190,11 +190,11 @@ class SiftReader(val limits: Limits = Limits())
           implicitLayout = false
           return Ok(Some(Obj(Vector.empty[(Value, Value)]())))
         c.pos = start
-      if active.isEmpty || c.startsFields()
+      if active.isEmpty or c.startsFields()
         val row = c.fields(0, false)?
         active = infer(row)
         activeCosts = Vector.empty[int]()
-        implicitLayout = !active.isEmpty
+        implicitLayout = not active.isEmpty
         return Ok(Some(row))
     val pairs = Buffer[(Value, Value)]()
     // Commit inferred types only after the complete positional row passes validation.
@@ -203,7 +203,7 @@ class SiftReader(val limits: Limits = Limits())
     while i < active.length
       val f = active(i)
       if c.omitted
-        if !c.end then c.pos += 1
+        if not c.end then c.pos += 1
         if f.fallback is Some(v)
           // A default was read at depth 0 within the limits; only its expansion counts again.
           c.spend(activeCosts(i))?
@@ -214,9 +214,9 @@ class SiftReader(val limits: Limits = Limits())
         val field = if implicitLayout then f.widen(value) else f
         pairs.addOne((Text(f.name), field.check(value)?))
         if implicitLayout then nextFields.addOne(field)
-      if !c.space() && !c.end then return Err("expected space")
+      if not c.space() and not c.end then return Err("expected space")
       i += 1
-    if !c.end then return Err("extra positional value")
+    if not c.end then return Err("extra positional value")
     if implicitLayout then active = nextFields.toVector
     Ok(Some(Obj(pairs.toVector)))
 
@@ -240,14 +240,14 @@ class SiftReader(val limits: Limits = Limits())
     if part.contains("\n") then return Err("push expects one physical line without LF")
     line += 1
     if pending.isEmpty then firstLine = line
-    if limits.recordBytes < 0 || part.byteLength > limits.recordBytes - buffered then return oversized()
-    if buffered > 0 && !part.contains("\"\"\"")
+    if limits.recordBytes < 0 or part.byteLength > limits.recordBytes - buffered then return oversized()
+    if buffered > 0 and not part.contains("\"\"\"")
       if part.byteLength == limits.recordBytes - buffered then return oversized()
       pending.addOne(part)
       buffered += part.byteLength + 1
       return Ok(None)
     var raw = part
-    if !pending.isEmpty
+    if not pending.isEmpty
       pending.addOne(part)
       raw = pending.mkString("\n")
       pending.clear()
@@ -255,7 +255,7 @@ class SiftReader(val limits: Limits = Limits())
     val c = Cursor(raw, limits, constants)
     one(c) match
       Err(e) ->
-        if !c.unfinished then return Err(located(raw, 0, firstLine, c.pos, e))
+        if not c.unfinished then return Err(located(raw, 0, firstLine, c.pos, e))
         if raw.byteLength >= limits.recordBytes then return oversized()
         pending.addOne(raw)
         buffered = raw.byteLength + 1
@@ -280,7 +280,7 @@ class SiftReader(val limits: Limits = Limits())
       line += 1
       val lf = text.indexOf("\n", start)
       val lineEnd = if lf < 0 then size else lf
-      if limits.recordBytes < 0 || lineEnd - start > limits.recordBytes then return Err(s"line $line: record too large")
+      if limits.recordBytes < 0 or lineEnd - start > limits.recordBytes then return Err(s"line $line: record too large")
       one(c) match
         Err(e) ->
           if c.unfinished
