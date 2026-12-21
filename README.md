@@ -168,7 +168,7 @@ Named layouts require at least one field. Duplicate definitions, fields and equa
 
 # The Avin library
 
-Requires Avin 0.0.65 or later and nothing beyond its standard library. Run the tests as described under [Testing](#testing). Add the package to a project and import it:
+Requires Avin 0.0.81 or later and nothing beyond its standard library. Run the tests as described under [Testing](#testing). Add the package to a project and import it:
 
 ```text
 avin add github.com/avin-lang/sift
