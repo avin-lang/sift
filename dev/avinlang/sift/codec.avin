@@ -234,11 +234,11 @@ impl Fields
     None -> Err("missing " + key(f))
 
 impl SiftEncoder for byte
-  override static encodeArray(items: Array[byte]) -> Value = Binary(items.toVector)
+  static encodeArray(items: Array[byte]) -> Value = Binary(items.toVector)
   toSift() -> Value = Integer(long(int(self)))
 
 impl SiftDecoder for byte
-  override static decodeArray(r: SiftPull) -> Result[Array[byte], string] = r.value()? match
+  static decodeArray(r: SiftPull) -> Result[Array[byte], string] = r.value()? match
     Binary(bytes) -> Ok(bytes.toArray())
     _ -> Err("expected binary")
   static decode(r: SiftPull) -> Result[byte, string]
