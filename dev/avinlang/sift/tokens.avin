@@ -292,7 +292,7 @@ private literal(s: string, start: int, stop: int) -> Result[Value, string] = sha
       if time.parseTimestamp(text) is Ok(t) then return Ok(Timestamp(t))
     Err("invalid date or timestamp")
   ColonShape -> Err("quote strings containing a colon")
-  RealShape -> s.slice(start, stop).toRealOption() match
+  RealShape -> s.slice(start, stop).toRealOption match
     Some(x) -> Ok(Float(x))
     None -> Err("real out of range")
   BadNumberShape -> Err("invalid or out-of-range number")
