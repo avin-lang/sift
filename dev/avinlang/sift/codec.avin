@@ -144,7 +144,7 @@ impl[A: SiftDecoder] SiftDecoder for List[A]
 derive SiftEncoder for T
   toSift() -> Value
     val fields = Buffer[(Value, Value)]()
-    T.walk(self, Collect(fields, T.shape()))
+    T.walk(self, Collect(fields, T.shape))
     Obj(fields.toVector)
 
 private data Collect(fields: Buffer[(Value, Value)], shape: TypeShape)
@@ -229,7 +229,7 @@ impl Fields
     Ok(x) -> Ok(x)
     Err(e) -> Err(key(f) + ": " + e)
 
-  missing[F: SiftDecoder](f: FieldShape) -> Result[F, string] = F.whenMissing() match
+  missing[F: SiftDecoder](f: FieldShape) -> Result[F, string] = F.whenMissing match
     Some(x) -> Ok(x)
     None -> Err("missing " + key(f))
 
@@ -247,12 +247,12 @@ impl SiftDecoder for byte
     Err("expected byte in 0..255")
 
 impl SiftEncoder for char
-  toSift() -> Value = Text(self.toString())
+  toSift() -> Value = Text(self.toString)
 
 impl SiftDecoder for char
   static decode(r: SiftPull) -> Result[char, string]
     if r.value()? is Text(s)
       if s.nonEmpty
         val c = s.charAt(0)
-        if c.toString() == s then return Ok(c)
+        if c.toString == s then return Ok(c)
     Err("expected one character")

@@ -135,7 +135,7 @@ pullTuples()
 
 // The text of `n` as a field value: native where it fits a long, otherwise `!bigint "digits"`.
 private intText(n: BigInt) -> string =
-  if n < BigInt(long.MinValue) or n > BigInt(long.MaxValue) then "!bigint \"" + n.toString() + "\"" else n.toString()
+  if n < BigInt(long.MinValue) or n > BigInt(long.MaxValue) then "!bigint \"" + n.toString + "\"" else n.toString
 
 // Decodes `v: n` as an `N` and answers whether it held `n`.
 private widthHolds[N: SiftDecoder & Integer](n: BigInt) -> bool = sift.decodeAll[PullBox[N]]("v: " + intText(n)) match
@@ -229,7 +229,7 @@ private pullControls() -> Vector[int]
 @test("typed decoding rejects a raw control character in a bare word wherever it stands")
 pullControlBytes()
   for b in pullControls()
-    val c = char(b).toString()
+    val c = char(b).toString
     val message = "raw control character \\u{" + hex(b) + "} in a bare word"
     for text in ["s: a" + c + "b", "s: a" + c, "s: a n: n" + c + "ull", "s: a u" + c + "k: 1", "s: a k: [x" + c + "]"]
       assert(failure(sift.decodeAll[PullNote](text)).contains(message))
@@ -238,7 +238,7 @@ pullControlBytes()
     assert(failsAlike[PullNote]("@const k 1\ns: a n: $k" + c))
     assert(failsAlike[PullNote]("@schema s n\na" + c + " 1"))
   assert(must(sift.decodeAll[PullNote]("s: a\tn: null")) == [PullNote("a", None)])
-  assert(must(sift.decodeAll[PullNote]("s: \"a\\u{1}b\" n: 3")) == [PullNote("a" + char(1).toString() + "b", Some(3))])
+  assert(must(sift.decodeAll[PullNote]("s: \"a\\u{1}b\" n: 3")) == [PullNote("a" + char(1).toString + "b", Some(3))])
 
 @test("fromValue decodes a value tree and refuses one of the wrong shape")
 pullFromValue()

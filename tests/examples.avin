@@ -157,10 +157,10 @@ readmeValues()
     "@schema x:object"
   ]
     assert(not sift.parse(bad).isOk)
-  assert(not sift.parse("x: \"a" + char(1).toString() + "b\"").isOk)
-  assert(not sift.parse("x: \"\"\"a" + char(1).toString() + "b\"\"\"").isOk)
+  assert(not sift.parse("x: \"a" + char(1).toString + "b\"").isOk)
+  assert(not sift.parse("x: \"\"\"a" + char(1).toString + "b\"\"\"").isOk)
   assert(only("x: \"\"\"a\tb\"\"\"").get("x") == Some(str("a\tb")))
-  val escaped = sift.Obj([(str("x"), str("a" + char(27).toString() + "b\n"))])
+  val escaped = sift.Obj([(str("x"), str("a" + char(27).toString + "b\n"))])
   assertEq(must(sift.write([escaped])), "x: \"a\\u{1b}b\\n\"\n")
 
 @test("README: typed records encode and decode")

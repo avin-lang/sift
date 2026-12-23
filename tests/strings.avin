@@ -17,7 +17,7 @@ private refuses(text: string, message: string)
   val e = errorOf(text)
   if not e.contains(message) then fail("wrong error for " + text + ": " + e)
 
-private ch(b: int) -> string = char(b).toString()
+private ch(b: int) -> string = char(b).toString
 
 private controls() -> Vector[int]
   val out = Buffer[int]()

@@ -70,10 +70,10 @@ private class Render(var out: StringWriter, val limits: Limits, val canonical: b
         out.write(realText(x, canonical))
       Text(s) -> writeText(out, s)
       Decimal(d) ->
-        out.write((if canonical then d.stripTrailingZeros else d).toString())
+        out.write((if canonical then d.stripTrailingZeros else d).toString)
         out.write("d")
-      Day(d) -> out.write(d.toString())
-      Timestamp(t) -> out.write(t.toString())
+      Day(d) -> out.write(d.toString)
+      Timestamp(t) -> out.write(t.toString)
       Span(d) ->
         out.writeInt(d.micros)
         out.write("us")

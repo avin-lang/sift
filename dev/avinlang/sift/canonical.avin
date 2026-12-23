@@ -12,7 +12,7 @@ private orderKey(k: Value, token: string) -> string = k match
 private realText(x: real, canonical: bool) -> string
   // The digits and decimal exponent are read from toString's output, which is positional or
   // scientific depending on the magnitude; the layout here is rebuilt from them either way.
-  val text = x.toString()
+  val text = x.toString
   val negative = byteIs(text, 0, '-')
   if x == 0.0 then return if not canonical and negative then "-0.0" else "0.0"
   val raw = if negative then text.sliceFrom(1) else text
@@ -63,7 +63,7 @@ private realText(x: real, canonical: bool) -> string
     else fixed = sig.slice(0, power + 1) + "." + sig.sliceFrom(power + 1)
   var mantissa = sig.slice(0, 1)
   if sig.byteLength > 1 then mantissa += "." + sig.sliceFrom(1)
-  val scientific = mantissa + "e" + power.toString()
+  val scientific = mantissa + "e" + power.toString
   val sign = if negative then "-" else ""
   sign + (if scientific.byteLength < fixed.byteLength then scientific else fixed)
 

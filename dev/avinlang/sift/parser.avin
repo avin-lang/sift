@@ -223,7 +223,7 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
     if cp > 0x10FFFF
       pos = start
       return Err("\\u escape is above U+10FFFF")
-    Ok(char(cp).toString())
+    Ok(char(cp).toString)
 
   read(depth: int = 0, key: bool = false) -> Result[Value, string]
     if depth > limits.depth then return Err("nesting limit exceeded")

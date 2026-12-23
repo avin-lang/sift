@@ -196,7 +196,7 @@ main()
 
 The example prints `Sam Lee`. Both functions return a `Result` with a string error. Use a match or propagate with `?` to keep the diagnostic. Encoding writes one record with a final LF. Decoding requires exactly one data record, allowing directives and comments.
 
-Derive either trait independently on data types and classes. Generic and recursive fields use their own codecs. Unknown fields are ignored. Derived decoders reject duplicate input field names, multiple active fields claiming the same wire name, and ambiguous variant labels. Omitted fields do not claim names. Missing fields use their declared defaults or the type's `whenMissing()` implementation. An absent option defaults to None.
+Derive either trait independently on data types and classes. Generic and recursive fields use their own codecs. Unknown fields are ignored. Derived decoders reject duplicate input field names, multiple active fields claiming the same wire name, and ambiguous variant labels. Omitted fields do not claim names. Missing fields use their declared defaults or the type's `whenMissing` implementation. An absent option defaults to None.
 
 - `@SiftTag("kind")` selects a sum type's discriminator field. The default is `type`. Reserve that key for the variant label.
 - `@SiftKey("wire_name")` renames a field or variant.

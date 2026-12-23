@@ -8,7 +8,7 @@ import avin.uuid.Uuid
 impl SiftEncoder for BigInt
   toSift() -> Value = self.toLongOption match
     Some(n) -> Integer(n)
-    None -> Tagged("bigint", Text(self.toString()))
+    None -> Tagged("bigint", Text(self.toString))
 
 impl SiftDecoder for BigInt
   static decode(r: SiftPull) -> Result[BigInt, string] = bigOf(r.value()?)
@@ -27,7 +27,7 @@ impl[N: Integer] SiftEncoder for N
   toSift() -> Value
     val narrow = long.wrap(self)
     if N.wrap(narrow) == self then return Integer(narrow)
-    Tagged("bigint", Text(self.toString()))
+    Tagged("bigint", Text(self.toString))
 
 impl[N: Integer] SiftDecoder for N
   static decode(r: SiftPull) -> Result[N, string]
@@ -39,7 +39,7 @@ impl[N: Integer] SiftDecoder for N
     val big = bigOf(v)?
     if big < BigInt(N.MinValue) or big > BigInt(N.MaxValue) then return Err("integer out of range")
     var result = N(0)
-    val digits = big.toString()
+    val digits = big.toString
     val negative = digits.byteAt(0) == '-'
     var i = if negative then 1 else 0
     while i < digits.byteLength
@@ -49,7 +49,7 @@ impl[N: Integer] SiftDecoder for N
     Ok(if negative then N(0) -% result else result)
 
 impl SiftEncoder for Time
-  toSift() -> Value = Tagged("time", Text(self.toString()))
+  toSift() -> Value = Tagged("time", Text(self.toString))
 
 impl SiftDecoder for Time
   static decode(r: SiftPull) -> Result[Time, string]
@@ -58,7 +58,7 @@ impl SiftDecoder for Time
     Err("expected !time with a valid Time")
 
 impl SiftEncoder for DateTime
-  toSift() -> Value = Tagged("datetime", Text(self.toString()))
+  toSift() -> Value = Tagged("datetime", Text(self.toString))
 
 impl SiftDecoder for DateTime
   static decode(r: SiftPull) -> Result[DateTime, string]
@@ -76,7 +76,7 @@ impl SiftDecoder for Period
     Err("expected !period with a valid Period")
 
 impl SiftEncoder for Zoned
-  toSift() -> Value = Tagged("zoned", Text(self.toString()))
+  toSift() -> Value = Tagged("zoned", Text(self.toString))
 
 impl SiftDecoder for Zoned
   static decode(r: SiftPull) -> Result[Zoned, string]
@@ -85,7 +85,7 @@ impl SiftDecoder for Zoned
     Err("expected !zoned with a valid Zoned")
 
 impl SiftEncoder for Uuid
-  toSift() -> Value = Tagged("uuid", Text(self.toString()))
+  toSift() -> Value = Tagged("uuid", Text(self.toString))
 
 impl SiftDecoder for Uuid
   static decode(r: SiftPull) -> Result[Uuid, string]
