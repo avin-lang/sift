@@ -1,7 +1,7 @@
 package {
   name = "sift"
-  version = "0.0.4"
-  avin = "0.0.82"
+  version = "0.0.5"
+  avin = "0.0.83"
   description = "SIFT v1, a compact text interchange format: self-describing records, positional rows under schemas, native dates, decimals, durations and binary, with streaming readers, writers, canonical output and derived codecs"
 }
 
