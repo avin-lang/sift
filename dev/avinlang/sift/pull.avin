@@ -396,12 +396,14 @@ class SiftPull private (private val c: Cursor, private var pending: int, private
     f.state = 0
     if f.kind == KeyedRecord or f.kind == Braced
       if f.kind == KeyedRecord then kinds.addOne(k)
-      if not c.space() and not c.end and not (f.kind == Braced and c.at('}')) then return Err("expected field separator")
+      if not c.space() and not c.end and not (f.kind == Braced and c.at('}'))
+        return Err("expected field separator")
     elif f.kind == Positional
       if not f.fallback
         val declared = layout(f.index)
         val field = if inferred then widenKind(declared, k) else declared
-        if not acceptsKind(field, k) then return Err(s"${field.name} expected ${field.kind}, got $k")
+        if not acceptsKind(field, k)
+          return Err(s"${field.name} expected ${field.kind}, got $k")
         if inferred then widened.addOne(field)
       f.index += 1
       if not c.space() and not c.end then return Err("expected space")
@@ -450,7 +452,8 @@ private runningKind(k: string) -> string = if k == "int" or k == "real" then "nu
 
 // `Field.check`, from the kind of the value alone.
 private acceptsKind(f: Field, k: string) -> bool =
-  f.kind == "" or f.kind == k or (f.nullable and k == "null") or (f.kind == "number" and runningKind(k) == "number")
+  f.kind == "" or f.kind == k or (f.nullable and k == "null") or (f.kind == "number"
+    and runningKind(k) == "number")
 
 // `Field.widen`, from the kind of the value alone.
 private widenKind(f: Field, k: string) -> Field
@@ -459,7 +462,8 @@ private widenKind(f: Field, k: string) -> Field
   f
 
 // A pull reader over a value tree.
-private treePull(v: Value) -> SiftPull = SiftPull(Cursor("", Limits(), Map.empty[string, Shared]()), InTree, v)
+private treePull(v: Value) -> SiftPull =
+  SiftPull(Cursor("", Limits(), Map.empty[string, Shared]()), InTree, v)
 
 // The value of type `A` the tree `v` holds: a value another reader produced, a constant, or a tree
 // built in memory. Nothing in a tree is charged against limits.

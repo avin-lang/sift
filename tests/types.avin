@@ -17,7 +17,12 @@ private verify[A: SiftEncoder & SiftDecoder](s: string)
 
 @test("nested options and escaped custom tags")
 nestedOptions()
-  val xs: Vector[Option[Option[Option[int]]]] = [None, Some(None), Some(Some(None)), Some(Some(Some(3)))]
+  val xs: Vector[Option[Option[Option[int]]]] = [
+    None,
+    Some(None),
+    Some(Some(None)),
+    Some(Some(Some(3))),
+  ]
   assert(cycle(xs) == xs)
   val ys: Vector[Option[Value]] = [None, Some(sift.Null), Some(sift.Tagged("some", sift.Null))]
   assert(cycle(ys) == ys)
@@ -74,43 +79,57 @@ errors()
 boundsi1()
   assert(cycle(i1.MinValue) == i1.MinValue)
   assert(cycle(i1.MaxValue) == i1.MaxValue)
-  assert(not sift.decode[Envelope[i1]]("item: !bigint \"" + (BigInt(i1.MaxValue) + 1).toString + "\"").isOk)
+  assert(not sift.decode[Envelope[i1]]("item: !bigint \""
+    + (BigInt(i1.MaxValue) + 1).toString
+    + "\"").isOk)
 
 @test("i8 limits round trip without narrowing")
 boundsi8()
   assert(cycle(i8.MinValue) == i8.MinValue)
   assert(cycle(i8.MaxValue) == i8.MaxValue)
-  assert(not sift.decode[Envelope[i8]]("item: !bigint \"" + (BigInt(i8.MaxValue) + 1).toString + "\"").isOk)
+  assert(not sift.decode[Envelope[i8]]("item: !bigint \""
+    + (BigInt(i8.MaxValue) + 1).toString
+    + "\"").isOk)
 
 @test("i16 limits round trip without narrowing")
 boundsi16()
   assert(cycle(i16.MinValue) == i16.MinValue)
   assert(cycle(i16.MaxValue) == i16.MaxValue)
-  assert(not sift.decode[Envelope[i16]]("item: !bigint \"" + (BigInt(i16.MaxValue) + 1).toString + "\"").isOk)
+  assert(not sift.decode[Envelope[i16]]("item: !bigint \""
+    + (BigInt(i16.MaxValue) + 1).toString
+    + "\"").isOk)
 
 @test("int limits round trip without narrowing")
 boundsint()
   assert(cycle(int.MinValue) == int.MinValue)
   assert(cycle(int.MaxValue) == int.MaxValue)
-  assert(not sift.decode[Envelope[int]]("item: !bigint \"" + (BigInt(int.MaxValue) + 1).toString + "\"").isOk)
+  assert(not sift.decode[Envelope[int]]("item: !bigint \""
+    + (BigInt(int.MaxValue) + 1).toString
+    + "\"").isOk)
 
 @test("long limits round trip without narrowing")
 boundslong()
   assert(cycle(long.MinValue) == long.MinValue)
   assert(cycle(long.MaxValue) == long.MaxValue)
-  assert(not sift.decode[Envelope[long]]("item: !bigint \"" + (BigInt(long.MaxValue) + 1).toString + "\"").isOk)
+  assert(not sift.decode[Envelope[long]]("item: !bigint \""
+    + (BigInt(long.MaxValue) + 1).toString
+    + "\"").isOk)
 
 @test("i128 limits round trip without narrowing")
 boundsi128()
   assert(cycle(i128.MinValue) == i128.MinValue)
   assert(cycle(i128.MaxValue) == i128.MaxValue)
-  assert(not sift.decode[Envelope[i128]]("item: !bigint \"" + (BigInt(i128.MaxValue) + 1).toString + "\"").isOk)
+  assert(not sift.decode[Envelope[i128]]("item: !bigint \""
+    + (BigInt(i128.MaxValue) + 1).toString
+    + "\"").isOk)
 
 @test("i256 limits round trip without narrowing")
 boundsi256()
   assert(cycle(i256.MinValue) == i256.MinValue)
   assert(cycle(i256.MaxValue) == i256.MaxValue)
-  assert(not sift.decode[Envelope[i256]]("item: !bigint \"" + (BigInt(i256.MaxValue) + 1).toString + "\"").isOk)
+  assert(not sift.decode[Envelope[i256]]("item: !bigint \""
+    + (BigInt(i256.MaxValue) + 1).toString
+    + "\"").isOk)
 
 @test("Queue preserves its elements across derived codecs")
 testQueue()

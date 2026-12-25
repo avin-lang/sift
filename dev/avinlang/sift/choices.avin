@@ -26,7 +26,8 @@ impl SiftEncoder for unit
   toSift() -> Value = Null
 
 impl SiftDecoder for unit
-  static decode(r: SiftPull) -> Result[unit, string] = if r.value()? == Null then Ok(()) else Err("expected null")
+  static decode(r: SiftPull) -> Result[unit, string] =
+    if r.value()? == Null then Ok(()) else Err("expected null")
 
 // A tuple is an array of its parts in order, as many as the tuple has.
 
@@ -78,7 +79,7 @@ impl[
     B: SiftEncoder,
     C: SiftEncoder,
     D: SiftEncoder,
-    E: SiftEncoder
+    E: SiftEncoder,
 ] SiftEncoder for (A, B, C, D, E)
   toSift() -> Value =
     SeqValue([self.0.toSift(), self.1.toSift(), self.2.toSift(), self.3.toSift(), self.4.toSift()])
@@ -88,11 +89,17 @@ impl[
     B: SiftDecoder,
     C: SiftDecoder,
     D: SiftDecoder,
-    E: SiftDecoder
+    E: SiftDecoder,
 ] SiftDecoder for (A, B, C, D, E)
   static decode(r: SiftPull) -> Result[(A, B, C, D, E), string]
     openTuple(r, 5)?
-    val t = (part[A](r, 0, 5)?, part[B](r, 1, 5)?, part[C](r, 2, 5)?, part[D](r, 3, 5)?, part[E](r, 4, 5)?)
+    val t = (
+      part[A](r, 0, 5)?,
+      part[B](r, 1, 5)?,
+      part[C](r, 2, 5)?,
+      part[D](r, 3, 5)?,
+      part[E](r, 4, 5)?,
+    )
     closeTuple(r, 5)?
     Ok(t)
 
@@ -102,11 +109,16 @@ impl[
     C: SiftEncoder,
     D: SiftEncoder,
     E: SiftEncoder,
-    F: SiftEncoder
+    F: SiftEncoder,
 ] SiftEncoder for (A, B, C, D, E, F)
-  toSift() -> Value = SeqValue(
-    [self.0.toSift(), self.1.toSift(), self.2.toSift(), self.3.toSift(), self.4.toSift(), self.5.toSift()]
-  )
+  toSift() -> Value = SeqValue([
+    self.0.toSift(),
+    self.1.toSift(),
+    self.2.toSift(),
+    self.3.toSift(),
+    self.4.toSift(),
+    self.5.toSift(),
+  ])
 
 impl[
     A: SiftDecoder,
@@ -114,7 +126,7 @@ impl[
     C: SiftDecoder,
     D: SiftDecoder,
     E: SiftDecoder,
-    F: SiftDecoder
+    F: SiftDecoder,
 ] SiftDecoder for (A, B, C, D, E, F)
   static decode(r: SiftPull) -> Result[(A, B, C, D, E, F), string]
     openTuple(r, 6)?
@@ -124,7 +136,7 @@ impl[
       part[C](r, 2, 6)?,
       part[D](r, 3, 6)?,
       part[E](r, 4, 6)?,
-      part[F](r, 5, 6)?
+      part[F](r, 5, 6)?,
     )
     closeTuple(r, 6)?
     Ok(t)

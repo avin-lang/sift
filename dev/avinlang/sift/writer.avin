@@ -152,12 +152,17 @@ private class Render(var out: StringWriter, val limits: Limits, val canonical: b
 
   // Ends the line with LF once its length is within the record limit.
   finish() -> Result[unit, string]
-    if limits.recordBytes < 0 or out.length - start > limits.recordBytes then return Err("record too large")
+    if limits.recordBytes < 0 or out.length - start > limits.recordBytes
+      return Err("record too large")
     out.write("\n")
     Ok(())
 
 // Each successful call returns one complete line including its LF.
-class SiftWriter(val limits: Limits = Limits(), val running: bool = false, val canonical: bool = false)
+class SiftWriter(
+    val limits: Limits = Limits(),
+    val running: bool = false,
+    val canonical: bool = false,
+)
   // Tracks directives and the layout as a reader of the output would. Directive lines are read
   // back through it; data lines update it directly, since the renderer applies the reader's limits.
   private val state = SiftReader(limits)
@@ -226,7 +231,12 @@ class SiftWriter(val limits: Limits = Limits(), val running: bool = false, val c
     Obj(pairs) -> record(Render(out, limits, canonical), v, pairs, checkpoint)
     _ -> Err("expected record object")
 
-  private record(r: Render, v: Value, pairs: Vector[(Value, Value)], checkpoint: bool) -> Result[unit, string]
+  private record(
+      r: Render,
+      v: Value,
+      pairs: Vector[(Value, Value)],
+      checkpoint: bool,
+  ) -> Result[unit, string]
     val out = r.out
     if canonical
       if running then return Err("canonical and running modes are incompatible")
@@ -234,7 +244,8 @@ class SiftWriter(val limits: Limits = Limits(), val running: bool = false, val c
       return r.finish()
     val cols = state.schema
     val inferred = state.running
-    if checkpoint and not inferred and not cols.isEmpty then return Err("clear the explicit schema before a checkpoint")
+    if checkpoint and not inferred and not cols.isEmpty
+      return Err("clear the explicit schema before a checkpoint")
     if cols.isEmpty or (inferred and (not running or checkpoint))
       return keyed(r, v, pairs)
     if inferred
@@ -281,7 +292,12 @@ class SiftWriter(val limits: Limits = Limits(), val running: bool = false, val c
 
   // A row under an explicit schema: every field in declaration order, `_` for an absent field with
   // a default, and each value checked against its field.
-  private explicit(r: Render, v: Value, pairs: Vector[(Value, Value)], cols: Vector[Field]) -> Result[unit, string]
+  private explicit(
+      r: Render,
+      v: Value,
+      pairs: Vector[(Value, Value)],
+      cols: Vector[Field],
+  ) -> Result[unit, string]
     var used = 0
     var first = true
     for f in cols
@@ -301,7 +317,7 @@ write(
     rows: Vector[Value],
     limits: Limits = Limits(),
     running: bool = false,
-    canonical: bool = false
+    canonical: bool = false,
 ) -> Result[string, string]
   if running and canonical then return Err("canonical and running modes are incompatible")
   val writer = SiftWriter(limits, running, canonical)

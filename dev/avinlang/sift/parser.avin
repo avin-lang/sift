@@ -8,7 +8,7 @@ data Limits(
     fields: int = 1024,
     definitions: int = 256,
     binaryBytes: int = 786432,
-    expandedValues: int = 100000
+    expandedValues: int = 100000,
 )
 
 // A single forward pass over the bytes of `src` from `pos`. A logical record ends at an LF outside
@@ -161,9 +161,7 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
         val b = src.byteAt(i)
         if isControl(int(b)) and b != '\n' and b != '\r'
           pos = i
-          return Err(
-            s"raw control character in a multiline string; use an ordinary string with \\u{${hexText(int(b))}}"
-          )
+          return Err(s"raw control character in a multiline string; use an ordinary string with \\u{${hexText(int(b))}}")
         i += 1
       val text = src.slice(pos + 3, close)
       pos = close + 3
@@ -182,7 +180,8 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
           return Ok(w.text)
         return Ok(last)
       if b == '\n' then return Err("unterminated string")
-      if isControl(int(b)) then return Err(s"raw control character in a string; escape it as \\u{${hexText(int(b))}}")
+      if isControl(int(b))
+        return Err(s"raw control character in a string; escape it as \\u{${hexText(int(b))}}")
       if b == '\\'
         if pos + 1 >= size then return Err("unterminated string")
         val w = out.getOrElse(StringWriter())
@@ -277,7 +276,8 @@ private class Cursor(val src: string, val limits: Limits, var constants: Map[str
       if not eat(':') then return Err("expected colon")
       space()
       pairs.addOne((k, read(depth)?))
-      if not space() and not end and not (nested and at('}')) then return Err("expected field separator")
+      if not space() and not end and not (nested and at('}'))
+        return Err("expected field separator")
     if nested and not eat('}') then return Err("expected }")
     Ok(Obj(pairs.toVector))
 

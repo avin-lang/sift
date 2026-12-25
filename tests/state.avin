@@ -10,7 +10,7 @@ noAliases()
   for (alias, canonical, token) in [
     ("float", "real", "2.5"),
     ("object", "map", "{n: 1}"),
-    ("datetime", "timestamp", "2024-02-29T12:00:00Z")
+    ("datetime", "timestamp", "2024-02-29T12:00:00Z"),
   ]
     val reader = sift.SiftReader()
     reader.push("@schema x:" + alias + "?=" + token) match

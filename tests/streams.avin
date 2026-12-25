@@ -15,7 +15,8 @@ class SplitInput(val bytes: Array[byte], val cut: int): io.Reader
 
 class Broken(): io.Reader, io.ByteWriter
   override read(max: int) -> Result[Array[byte], IoError] = Err(IoError(io.Other("read failed")))
-  override write(data: Array[byte]) -> Result[unit, IoError] = Err(IoError(io.Other("write failed")))
+  override write(data: Array[byte]) -> Result[unit, IoError] =
+    Err(IoError(io.Other("write failed")))
 
 @test("every byte split of a mixed UTF-8 stream")
 allCuts()
@@ -40,7 +41,13 @@ trailingError()
 
 @test("invalid UTF-8 never produces a replacement character")
 invalidBytes()
-  val samples: Vector[Vector[byte]] = [[0xc0, 0x80], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xe2, 0x82], [0x80]]
+  val samples: Vector[Vector[byte]] = [
+    [0xc0, 0x80],
+    [0xed, 0xa0, 0x80],
+    [0xf4, 0x90, 0x80, 0x80],
+    [0xe2, 0x82],
+    [0x80],
+  ]
   for bad in samples
     val r = sift.SiftInput(SplitInput(bad.toArray(), 1))
     assert(not r.next().isOk)
@@ -59,7 +66,10 @@ largeLines()
     assert(first == must(r.next()))
     assert(first != None)
     assert(must(r.next()) == None)
-    assert(not sift.SiftInput(SplitInput(text.utf8, 0), sift.Limits(recordBytes = n - 1)).next().isOk)
+    assert(not sift.SiftInput(
+      SplitInput(text.utf8, 0),
+      sift.Limits(recordBytes = n - 1),
+    ).next().isOk)
 
 @test("writer directives replay on a new reader")
 directives()
@@ -71,7 +81,7 @@ directives()
     must(w.metadata(meta)),
     must(w.constant("answer", sift.Integer(42))),
     must(w.define([sift.Field("x", "int")], "a")),
-    must(w.use("a"))
+    must(w.use("a")),
   ]
     assert(line.endsWith("\n"))
     assert(must(r.push(line.stripSuffix("\n"))) == None)
@@ -97,9 +107,17 @@ invalidWriter()
 @test("writer rejects structural map keys and non-finite values")
 invalidValues()
   val w = sift.SiftWriter()
-  for v in [sift.Float(real.PositiveInfinity), sift.Float(real.NegativeInfinity), sift.Float(real.NaN)]
+  for v in [
+    sift.Float(real.PositiveInfinity),
+    sift.Float(real.NegativeInfinity),
+    sift.Float(real.NaN),
+  ]
     assert(not w.write(sift.Obj([(sift.Text("x"), v)])).isOk)
-  for k in [sift.SeqValue([sift.Null]), sift.Tagged("key", sift.Null), sift.Obj([(sift.Null, sift.Null)])]
+  for k in [
+    sift.SeqValue([sift.Null]),
+    sift.Tagged("key", sift.Null),
+    sift.Obj([(sift.Null, sift.Null)]),
+  ]
     assert(not w.write(sift.Obj([(k, sift.Null)])).isOk)
 
 @test("truncation of a quoted value reports a physical line and column")

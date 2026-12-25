@@ -1,6 +1,11 @@
 module dev.avinlang.sift
 
-data Field(name: string, kind: string = "", nullable: bool = false, fallback: Option[Value] = None) derives Eq
+data Field(
+    name: string,
+    kind: string = "",
+    nullable: bool = false,
+    fallback: Option[Value] = None,
+) derives Eq
 
 impl Field
   check(v: Value) -> Result[Value, string]
@@ -29,13 +34,16 @@ private infer(row: Value) -> Vector[Field]
   fields.toVector
 
 private val fieldKinds: Vector[string] = [
-  "null", "number", "int", "real", "string", "bool", "date", "timestamp", "duration", "binary", "decimal", "array",
-  "map", "tag"
+  "null", "number", "int", "real", "string", "bool", "date", "timestamp", "duration", "binary",
+  "decimal", "array", "map", "tag"
 ]
 
 // Whether a schema token is a spread `...name` of another schema's fields.
 private isSpread(token: string) -> bool =
-  token.byteLength >= 3 and token.byteAt(0) == '.' and token.byteAt(1) == '.' and token.byteAt(2) == '.'
+  token.byteLength >= 3
+    and token.byteAt(0) == '.'
+    and token.byteAt(1) == '.'
+    and token.byteAt(2) == '.'
 
 // A schema field and the expansion cost of its default, 0 when it has none.
 private column(c: Cursor, token: string) -> Result[(Field, int), string]
@@ -86,7 +94,11 @@ class SiftReader(val limits: Limits = Limits())
 
   // Data records can change the layout but never the directive tables. `fieldCosts` gives the
   // expansion cost of each default, as `costs` reports it; a layout without defaults needs none.
-  private restoreLayout(fields: Vector[Field], inferred: bool, fieldCosts: Vector[int] = Vector.empty[int]())
+  private restoreLayout(
+      fields: Vector[Field],
+      inferred: bool,
+      fieldCosts: Vector[int] = Vector.empty[int](),
+  )
     active = fields
     activeCosts = fieldCosts
     implicitLayout = inferred
@@ -152,7 +164,8 @@ class SiftReader(val limits: Limits = Limits())
     val name = c.word()?
     if not c.space() and not c.end then return Err("expected space after name")
     if op == "@const"
-      if not isName(name) or constants.contains(name) then return Err("invalid or duplicate constant")
+      if not isName(name) or constants.contains(name)
+        return Err("invalid or duplicate constant")
       if constants.size >= limits.definitions then return Err("constant limit exceeded")
       val s = c.readShared()?
       c.space()
@@ -236,11 +249,15 @@ class SiftReader(val limits: Limits = Limits())
   push(part: string) -> Result[Option[Value], string] = pushWith[Value](part, c -> nextRecord(c))
 
   // `push`, reading a completed record with `one`, which stands where `nextRecord` would.
-  private pushWith[R](part: string, one: (Cursor) -> Result[Option[R], string]) -> Result[Option[R], string]
+  private pushWith[R](
+      part: string,
+      one: (Cursor) -> Result[Option[R], string],
+  ) -> Result[Option[R], string]
     if part.contains("\n") then return Err("push expects one physical line without LF")
     line += 1
     if pending.isEmpty then firstLine = line
-    if limits.recordBytes < 0 or part.byteLength > limits.recordBytes - buffered then return oversized()
+    if limits.recordBytes < 0 or part.byteLength > limits.recordBytes - buffered
+      return oversized()
     if buffered > 0 and not part.contains("\"\"\"")
       if part.byteLength == limits.recordBytes - buffered then return oversized()
       pending.addOne(part)
@@ -267,10 +284,14 @@ class SiftReader(val limits: Limits = Limits())
 
   // Reads every record of a complete text in one pass, continuing from this reader's directive and
   // layout state. A record may span lines only inside a triple-quoted string.
-  readAll(text: string) -> Result[Vector[Value], string] = readAllWith[Value](text, c -> nextRecord(c))
+  readAll(text: string) -> Result[Vector[Value], string] =
+    readAllWith[Value](text, c -> nextRecord(c))
 
   // `readAll`, reading each record with `one`, which stands where `nextRecord` would.
-  private readAllWith[R](text: string, one: (Cursor) -> Result[Option[R], string]) -> Result[Vector[R], string]
+  private readAllWith[R](
+      text: string,
+      one: (Cursor) -> Result[Option[R], string],
+  ) -> Result[Vector[R], string]
     if buffered > 0 then return Err(s"line $line: unfinished multiline string")
     val rows = Buffer[R]()
     val size = text.byteLength
@@ -280,7 +301,8 @@ class SiftReader(val limits: Limits = Limits())
       line += 1
       val lf = text.indexOf("\n", start)
       val lineEnd = if lf < 0 then size else lf
-      if limits.recordBytes < 0 or lineEnd - start > limits.recordBytes then return Err(s"line $line: record too large")
+      if limits.recordBytes < 0 or lineEnd - start > limits.recordBytes
+        return Err(s"line $line: record too large")
       one(c) match
         Err(e) ->
           if c.unfinished

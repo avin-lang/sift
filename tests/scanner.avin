@@ -142,12 +142,30 @@ malformed()
 
 @test("the bare words of grammar section 6 step 5 are text")
 bareText()
-  for token in ["True", "nullify", "123abc", "1_000", "0.5s", "NaN", "inf", "-inf", "Infinity", "nul", "falsey", "b64"]
+  for token in [
+    "True",
+    "nullify",
+    "123abc",
+    "1_000",
+    "0.5s",
+    "NaN",
+    "inf",
+    "-inf",
+    "Infinity",
+    "nul",
+    "falsey",
+    "b64",
+  ]
     assert(x("x: " + token) == Ok(text(token)))
 
 @test("a timestamp key keeps its clock and offset colons")
 timestampKeys()
-  for key in ["2024-02-29T12:30Z", "2024-02-29T12:30:45Z", "2024-02-29T12:30:45.5+05:30", "2024-02-29T12:30-08:00"]
+  for key in [
+    "2024-02-29T12:30Z",
+    "2024-02-29T12:30:45Z",
+    "2024-02-29T12:30:45.5+05:30",
+    "2024-02-29T12:30-08:00",
+  ]
     val rows = must(sift.parse(key + ": login"))
     assertEq(rows.length, 1)
     rows(0) match
@@ -188,12 +206,15 @@ writerQuoting()
     "{",
     "\"",
     "0xGG",
-    "1e+"
+    "1e+",
   ]
     val line = must(sift.write([sift.Obj([(text("x"), text(s))])]))
     assert(line.startsWith("x: \""))
     assert(must(sift.parse(line))(0).get("x") == Some(text(s)))
-  assertEq(must(sift.write([sift.Obj([(text("x"), text("a\\b\"c\nd\re\tf"))])])), "x: \"a\\\\b\\\"c\\nd\\re\\tf\"\n")
+  assertEq(
+    must(sift.write([sift.Obj([(text("x"), text("a\\b\"c\nd\re\tf"))])])),
+    "x: \"a\\\\b\\\"c\\nd\\re\\tf\"\n",
+  )
 
 @test("the writer spells reals in the shorter of fixed and scientific notation")
 writerReals()
@@ -204,7 +225,7 @@ writerReals()
     (1e-7, "1e-7"),
     (0.05, "0.05"),
     (-1500000.0, "-1.5e6"),
-    (123.25, "123.25")
+    (123.25, "123.25"),
   ]
     val line = must(sift.write([sift.Obj([(text("x"), sift.Float(v))])]))
     assertEq(line, "x: " + spelled + "\n")
@@ -238,7 +259,7 @@ multilineLocation()
 // separate or end, and U+007F.
 private wordControls() -> Vector[int]
   val out = Buffer[int]()
-  for b in 0 ..< 0x20
+  for b in 0..<0x20
     if b != 9 and b != 10 and b != 13 then out.addOne(b)
   out.addOne(0x7F)
   out.toVector

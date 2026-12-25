@@ -50,7 +50,8 @@ class SiftInput(val source: Reader, val limits: Limits = Limits())
         var lf = offset
         while lf < chunk.length and chunk(lf) != '\n'
           lf += 1
-        if lf > offset and heldLength + (lf - offset) > limits.recordBytes then return Err("line too large")
+        if lf > offset and heldLength + (lf - offset) > limits.recordBytes
+          return Err("line too large")
         if lf == chunk.length
           hold(offset, lf)
           offset = lf

@@ -69,16 +69,16 @@ firstColumn()
     ("{a: 1}", "{b: 2}"),
     ("!x 1", "!y {b: 2}"),
     ("b64\"QQ==\"", "b64\"Qg==\""),
-    ("\"a\"", "\"\"\"first:\nsecond\"\"\"")
+    ("\"a\"", "\"\"\"first:\nsecond\"\"\""),
   ]
     val rows = must(sift.parse("v: " + first + " n: 1\n" + second + " 2"))
     assert(rows(1).get("n") == Some(sift.Integer(2)))
 
 @test("fresh records replace the layout and directives preserve it")
 replacement()
-  val rows = must(
-    sift.parse("a: 1\n# note\n@meta source: log\n@const n 2\n$n\n\"full name\": Bob\nSue\nx: null\nfalse\nnull")
-  )
+  val rows = must(sift.parse(
+    "a: 1\n# note\n@meta source: log\n@const n 2\n$n\n\"full name\": Bob\nSue\nx: null\nfalse\nnull"
+  ))
   assertEq(rows.length, 7)
   assert(rows(1).get("a") == Some(sift.Integer(2)))
   assert(rows(3).get("full name") == Some(sift.Text("Sue")))

@@ -114,7 +114,9 @@ private offsetCheck(s: string, from: int, stop: int) -> Result[unit, string]
   if byteIs(s, stop - 1, 'Z') then return Ok(())
   val sign = stop - 6
   val hourEnd = if sign > from and isSign(s, sign) then twoDigits(s, sign + 1, stop) else -1
-  val shaped = hourEnd == sign + 3 and byteIs(s, hourEnd, ':') and twoDigits(s, sign + 4, stop) == stop
+  val shaped = hourEnd == sign + 3
+    and byteIs(s, hourEnd, ':')
+    and twoDigits(s, sign + 4, stop) == stop
   if not shaped then return Err("timestamp offset must be Z or ±HH:MM")
   val hours = (int(s.byteAt(sign + 1)) - int('0')) * 10 + int(s.byteAt(sign + 2)) - int('0')
   val minutes = (int(s.byteAt(sign + 4)) - int('0')) * 10 + int(s.byteAt(sign + 5)) - int('0')
@@ -197,7 +199,11 @@ private isNumericLike(s: string, start: int, stop: int) -> bool
   if first >= stop or not isDigit(s, first) then return false
   var i = first + 1
   while i < stop
-    if not (isDigit(s, i) or byteIs(s, i, '.') or byteIs(s, i, 'e') or byteIs(s, i, 'E') or isSign(s, i))
+    if not (isDigit(s, i)
+        or byteIs(s, i, '.')
+        or byteIs(s, i, 'e')
+        or byteIs(s, i, 'E')
+        or isSign(s, i))
       return false
     i += 1
   true
@@ -222,7 +228,8 @@ private shape(s: string, start: int, stop: int) -> Shape
     if byteIs(s, whole, 'd') and whole + 1 == stop then return DecimalShape
     if byteIs(s, whole, '.')
       val fraction = skipDigits(s, whole + 1, stop)
-      if fraction > whole + 1 and fraction + 1 == stop and byteIs(s, fraction, 'd') then return DecimalShape
+      if fraction > whole + 1 and fraction + 1 == stop and byteIs(s, fraction, 'd')
+        return DecimalShape
     if unitScale(s, whole, stop) > 0 then return DurationShape(whole)
     val date = dateEnd(s, start, stop)
     if date >= 0 then return DateShape(date)
@@ -259,7 +266,11 @@ private textAt(s: string, start: int, stop: int) -> string =
 
 // The value of the nonempty bare word `s[start, stop)`, or why it is no valid literal. Only a string,
 // a decimal, a real or a date-like word allocates text.
-private literal(s: string, start: int, stop: int) -> Result[Value, string] = shape(s, start, stop) match
+private literal(
+    s: string,
+    start: int,
+    stop: int,
+) -> Result[Value, string] = shape(s, start, stop) match
   TextShape -> Ok(Text(textAt(s, start, stop)))
   NullShape -> Ok(Null)
   TrueShape -> Ok(Bool(true))
@@ -281,7 +292,8 @@ private literal(s: string, start: int, stop: int) -> Result[Value, string] = sha
     None -> Err("invalid decimal")
   DurationShape(suffix) ->
     if longAt(s, start, suffix) is Some(n)
-      if n.multiplyOption(unitScale(s, suffix, stop)) is Some(us) then return Ok(Span(time.Duration(us)))
+      if n.multiplyOption(unitScale(s, suffix, stop)) is Some(us)
+        return Ok(Span(time.Duration(us)))
     Err("duration out of range")
   DateShape(date) ->
     val text = textAt(s, start, stop)

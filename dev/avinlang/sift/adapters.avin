@@ -4,9 +4,8 @@ module dev.avinlang.sift
 // validated form of a type that has one. Explicit envelopes preserve the distinction between a
 // record and a single value.
 class Codec[A](val pack: (A) -> Value, val unpack: (Value) -> Result[A, string])
-  encode(a: A, canonical: bool = false) -> Result[string, string] = SiftWriter(canonical = canonical).write(
-    Obj([(Text("value"), pack(a))])
-  )
+  encode(a: A, canonical: bool = false) -> Result[string, string] =
+    SiftWriter(canonical = canonical).write(Obj([(Text("value"), pack(a))]))
 
   decode(text: string) -> Result[A, string]
     val rows = parse(text)?
@@ -17,7 +16,8 @@ class Codec[A](val pack: (A) -> Value, val unpack: (Value) -> Result[A, string])
   transform[B](project: (B) -> A, restore: (A) -> Result[B, string]) -> Codec[B] =
     Codec[B](x -> pack(project(x)), v -> restore(unpack(v)?))
 
-  vector() -> Codec[Vector[A]] = Codec[Vector[A]](xs -> SeqValue(xs.map(pack)), v -> decodeVector(v))
+  vector() -> Codec[Vector[A]] =
+    Codec[Vector[A]](xs -> SeqValue(xs.map(pack)), v -> decodeVector(v))
 
   private decodeVector(v: Value) -> Result[Vector[A], string]
     if v is SeqValue(items)

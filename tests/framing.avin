@@ -76,7 +76,9 @@ multilineDefault()
 
 @test("multiline constants expand inside tags and nested defaults")
 multilineConstant()
-  val rows = must(sift.parse("@const t \"\"\"first\n# second\nlast\"\"\"\n@schema k:map={note: !text $t}\n_"))
+  val rows = must(
+    sift.parse("@const t \"\"\"first\n# second\nlast\"\"\"\n@schema k:map={note: !text $t}\n_")
+  )
   val obj = rows(0).get("k").get
   assert(obj.get("note") == Some(sift.Tagged("text", sift.Text("first\n# second\nlast"))))
 
@@ -88,20 +90,26 @@ omittedAndNull()
   for (line, expected) in [
     ("_", "x: fallback y: true"),
     ("null _", "x: null y: true"),
-    ("\"_\" null", "x: \"_\" y: null")
+    ("\"_\" null", "x: \"_\" y: null"),
   ]
     assert(must(r.push(line)).get == must(sift.parse(expected))(0))
 
 @test("schema composition retains declaration order and typed defaults")
 schemaChain()
-  val text = "@schema a = a:int=1\n@schema b = b:int=2 ...a\n@schema c = ...b c:int=3\n@use c\n_ 7\n9 _ 4"
+  val text =
+    "@schema a = a:int=1\n@schema b = b:int=2 ...a\n@schema c = ...b c:int=3\n@use c\n_ 7\n9 _ 4"
   assert(must(sift.parse(text)) == must(sift.parse("b: 2 a: 7 c: 3\nb: 9 a: 1 c: 4")))
 
 @test("invalid composition leaves an earlier definition usable")
 badSpread()
   val r = sift.SiftReader()
   must(r.push("@schema a = id:int"))
-  for bad in ["@schema b = ...a ...a", "@schema b = ...b", "@schema b = ...missing", "@schema b = ...a id:string"]
+  for bad in [
+    "@schema b = ...a ...a",
+    "@schema b = ...b",
+    "@schema b = ...missing",
+    "@schema b = ...a id:string",
+  ]
     assert(not r.push(bad).isOk)
   must(r.push("@schema b = ...a name:string"))
   must(r.push("@use b"))
@@ -118,7 +126,11 @@ class Pieces(val bytes: Array[byte], val size: int): io.Reader
     Ok(bytes.slice(start, end))
 
 // Every record `text` yields when it arrives `size` bytes at a time.
-private pulled(text: string, size: int, limits: sift.Limits = sift.Limits()) -> Result[Vector[Value], string]
+private pulled(
+    text: string,
+    size: int,
+    limits: sift.Limits = sift.Limits(),
+) -> Result[Vector[Value], string]
   val input = sift.SiftInput(Pieces(text.utf8, size), limits)
   val rows = Buffer[Value]()
   while input.next()? is Some(row)
@@ -128,7 +140,9 @@ private pulled(text: string, size: int, limits: sift.Limits = sift.Limits()) -> 
 @test("pull reads match a whole-text parse at every chunk size")
 everyChunkSize()
   val wide = "v: " + "é".repeat(300)
-  val text = "a: 1\n\n# c\nb: \"\"\"x\ny\"\"\" c: 雪\r\n@schema p q\n1 2\n@schema\n" + wide + "\nlast: z"
+  val text = "a: 1\n\n# c\nb: \"\"\"x\ny\"\"\" c: 雪\r\n@schema p q\n1 2\n@schema\n"
+    + wide
+    + "\nlast: z"
   val expected = must(sift.parse(text))
   for size in [1, 2, 3, 5, 7, 16, 255, 256, 257, 1000, 100000]
     assert(must(pulled(text, size)) == expected)
@@ -140,7 +154,8 @@ pullLineBound()
   val n = line.byteLength
   for size in [1, 7, 600, 16384]
     assert(must(pulled(line + "\nk: y\n", size, sift.Limits(recordBytes = n))).length == 2)
-    assert(pulled(line + "\nk: y\n", size, sift.Limits(recordBytes = n - 1)) == Err("line too large"))
+    assert(pulled(line + "\nk: y\n", size, sift.Limits(recordBytes = n - 1))
+      == Err("line too large"))
     assert(must(pulled(line, size, sift.Limits(recordBytes = n))).length == 1)
     assert(pulled(line, size, sift.Limits(recordBytes = n - 1)) == Err("line too large"))
 

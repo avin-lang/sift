@@ -12,7 +12,12 @@ data PullDefaulted(a: int, b: int = 9) derives SiftEncoder, SiftDecoder
 data PullBox[A](v: A) derives SiftEncoder, SiftDecoder
 data PullSegment(a: PullPoint, b: PullPoint) derives SiftEncoder, SiftDecoder
 data PullChoices(e: Either[int, string], r: Result[int, string]) derives SiftEncoder, SiftDecoder
-data PullTuples(p: (int, string), s: (int, int, int, int, int, string)) derives SiftEncoder, SiftDecoder
+
+data PullTuples(
+    p: (int, string),
+    s: (int, int, int, int, int, string),
+) derives SiftEncoder, SiftDecoder
+
 data PullNote(s: string, n: Option[int]) derives SiftEncoder, SiftDecoder
 
 data PullAnimal derives SiftEncoder, SiftDecoder
@@ -30,7 +35,8 @@ private failsAlike[A: SiftDecoder](text: string, limits: sift.Limits = sift.Limi
 
 @test("typed keyed records decode in any field order and refuse a wrong field type")
 pullKeyed()
-  assert(must(sift.decodeAll[PullPoint]("x: 1 y: 2\ny: 4 x: 3")) == [PullPoint(1, 2), PullPoint(3, 4)])
+  assert(must(sift.decodeAll[PullPoint]("x: 1 y: 2\ny: 4 x: 3"))
+    == [PullPoint(1, 2), PullPoint(3, 4)])
   assert(failure(sift.decodeAll[PullPoint]("x: 1 y: 2\nx: 1 y: no")).startsWith("line 2, column "))
   assert(failure(sift.decodeAll[PullPoint]("x: 1 y: no")).contains("y: expected integer"))
   assert(sift.decodeAll[PullPoint]("x: 1 y: 2.5").isErr)
@@ -41,11 +47,11 @@ pullPositional()
   assert(must(sift.decodeAll[PullPoint](named)) == [PullPoint(1, 2), PullPoint(3, 4)])
   assert(must(sift.decodeAll[PullPoint]("@schema x:int y:int\n1 2")) == [PullPoint(1, 2)])
   assert(must(sift.decodeAll[PullPoint]("@schema x y\n7 8")) == [PullPoint(7, 8)])
-  assert(must(sift.decodeAll[PullPoint]("x: 1 y: 2\n3 4\n5 6")) == [PullPoint(1, 2), PullPoint(3, 4), PullPoint(5, 6)])
+  assert(must(sift.decodeAll[PullPoint]("x: 1 y: 2\n3 4\n5 6"))
+    == [PullPoint(1, 2), PullPoint(3, 4), PullPoint(5, 6)])
   // A running layout that changes shape starts again with a keyed row.
-  assert(
-    must(sift.decodeAll[PullPoint]("x: 1 y: 2\ny: 3 x: 4\n5 6")) == [PullPoint(1, 2), PullPoint(4, 3), PullPoint(6, 5)]
-  )
+  assert(must(sift.decodeAll[PullPoint]("x: 1 y: 2\ny: 3 x: 4\n5 6"))
+    == [PullPoint(1, 2), PullPoint(4, 3), PullPoint(6, 5)])
   assert(failsAlike[PullPoint]("@schema x:int y:int\n1 2 3"))
   assert(failsAlike[PullPoint]("@schema x:int y:int\n1 a"))
   assert(failsAlike[PullPoint]("@use nothing\n1 2"))
@@ -54,9 +60,12 @@ pullPositional()
 @test("typed omission takes a schema default, and fails without one")
 pullOmission()
   val text = "@schema a:int b:int=7\n1 _\n2 5\n3"
-  assert(must(sift.decodeAll[PullDefaulted](text)) == [PullDefaulted(1, 7), PullDefaulted(2, 5), PullDefaulted(3, 7)])
+  assert(must(sift.decodeAll[PullDefaulted](text))
+    == [PullDefaulted(1, 7), PullDefaulted(2, 5), PullDefaulted(3, 7)])
   assert(failsAlike[PullDefaulted]("@schema a:int b:int\n1 _"))
-  assert(failure(sift.decodeAll[PullDefaulted]("@schema a:int b:int\n1 _")).endsWith("missing field b"))
+  assert(
+    failure(sift.decodeAll[PullDefaulted]("@schema a:int b:int\n1 _")).endsWith("missing field b")
+  )
   assert(failsAlike[PullDefaulted]("@schema a:int b:int\n_ 1"))
 
 @test("typed keyed records take a declared default for an absent field; a required field must be present")
@@ -86,16 +95,21 @@ pullDuplicates()
 @test("typed tags choose Either and Result sides and sum type variants")
 pullTags()
   assert(must(sift.decodeAll[PullChoices]("e: !left 1 r: !ok 2")) == [PullChoices(Left(1), Ok(2))])
-  assert(must(sift.decodeAll[PullChoices]("e: !right a r: !err b")) == [PullChoices(Right("a"), Err("b"))])
+  assert(must(sift.decodeAll[PullChoices]("e: !right a r: !err b"))
+    == [PullChoices(Right("a"), Err("b"))])
   assert(sift.decodeAll[PullChoices]("e: !middle 1 r: !ok 2").isErr)
   assert(sift.decodeAll[PullChoices]("e: !left a r: !ok 2").isErr)
   assert(sift.decodeAll[PullChoices]("e: 1 r: !ok 2").isErr)
   val animals: Vector[PullAnimal] = [PullCat("tom"), PullDog("rex", true)]
-  assert(must(sift.decodeAll[PullAnimal]("type: PullCat name: tom\nname: rex good: true type: PullDog")) == animals)
-  assert(
-    must(sift.decodeAll[PullBox[PullAnimal]]("v: {name: tom type: PullCat}")) == [PullBox[PullAnimal](PullCat("tom"))]
-  )
-  assert(failure(sift.decodeAll[PullAnimal]("type: PullCow name: x")).endsWith("missing or unknown variant"))
+  assert(must(
+      sift.decodeAll[PullAnimal]("type: PullCat name: tom\nname: rex good: true type: PullDog")
+    )
+    == animals)
+  assert(must(sift.decodeAll[PullBox[PullAnimal]]("v: {name: tom type: PullCat}"))
+    == [PullBox[PullAnimal](PullCat("tom"))])
+  assert(failure(
+    sift.decodeAll[PullAnimal]("type: PullCow name: x")
+  ).endsWith("missing or unknown variant"))
   assert(failure(sift.decodeAll[PullAnimal]("name: x")).endsWith("missing or unknown variant"))
   assert(failsAlike[PullChoices]("e: !1x 1 r: !ok 2"))
 
@@ -103,10 +117,16 @@ pullTags()
 pullConstants()
   val text = "@const origin {x: 0 y: 0}\na: $origin b: {x: 1 y: 1}"
   assert(must(sift.decodeAll[PullSegment](text)) == [PullSegment(PullPoint(0, 0), PullPoint(1, 1))])
-  assert(must(sift.decodeAll[PullPoint]("@const z 0\n@schema x:int y:int\n$z $z")) == [PullPoint(0, 0)])
-  assert(must(sift.decodeAll[PullLine]("@const t [a b]\nfrom: {x: 1 y: 2} to: {x: 3 y: 4} tags: $t")).length == 1)
+  assert(must(sift.decodeAll[PullPoint]("@const z 0\n@schema x:int y:int\n$z $z"))
+    == [PullPoint(0, 0)])
+  assert(must(
+      sift.decodeAll[PullLine]("@const t [a b]\nfrom: {x: 1 y: 2} to: {x: 3 y: 4} tags: $t")
+    ).length
+    == 1)
   assert(failsAlike[PullSegment]("a: $nope b: {x: 1 y: 1}"))
-  assert(failure(sift.decodeAll[PullSegment]("a: $nope b: {x: 1 y: 1}")).endsWith("unknown constant nope"))
+  assert(failure(
+    sift.decodeAll[PullSegment]("a: $nope b: {x: 1 y: 1}")
+  ).endsWith("unknown constant nope"))
   assert(sift.decodeAll[PullSegment]("@const n 5\na: $n b: {x: 1 y: 1}").isErr)
 
 @test("typed nested records and arrays decode, and report the failing path")
@@ -114,8 +134,12 @@ pullNested()
   val line = PullLine(PullPoint(1, 2), PullPoint(3, 4), ["a", "b"])
   assert(must(sift.decodeAll[PullLine]("from: {x: 1 y: 2} to: {x: 3 y: 4} tags: [a b]")) == [line])
   assert(must(sift.decodeAll[PullLine]("tags: [] to: {y: 4 x: 3} from: {x: 1 y: 2}")).length == 1)
-  assert(failure(sift.decodeAll[PullLine]("from: {x: 1 y: 2} to: {x: 3 y: 4} tags: [a 1]")).contains("tags"))
-  assert(failure(sift.decodeAll[PullLine]("from: {x: 1} to: {x: 3 y: 4} tags: []")).contains("from: missing y"))
+  assert(failure(
+    sift.decodeAll[PullLine]("from: {x: 1 y: 2} to: {x: 3 y: 4} tags: [a 1]")
+  ).contains("tags"))
+  assert(failure(
+    sift.decodeAll[PullLine]("from: {x: 1} to: {x: 3 y: 4} tags: []")
+  ).contains("from: missing y"))
   assert(sift.decodeAll[PullLine]("from: [1 2] to: {x: 3 y: 4} tags: []").isErr)
   assert(sift.decodeAll[PullLine]("from: {x: 1 y: 2} to: {x: 3 y: 4} tags: a").isErr)
   assert(failsAlike[PullLine]("from: {x: 1 y: 2} to: {x: 3 y: 4} tags: [a b"))
@@ -135,15 +159,22 @@ pullTuples()
 
 // The text of `n` as a field value: native where it fits a long, otherwise `!bigint "digits"`.
 private intText(n: BigInt) -> string =
-  if n < BigInt(long.MinValue) or n > BigInt(long.MaxValue) then "!bigint \"" + n.toString + "\"" else n.toString
+  if n < BigInt(long.MinValue) or n > BigInt(long.MaxValue)
+    "!bigint \"" + n.toString + "\""
+  else
+    n.toString
 
 // Decodes `v: n` as an `N` and answers whether it held `n`.
-private widthHolds[N: SiftDecoder & Integer](n: BigInt) -> bool = sift.decodeAll[PullBox[N]]("v: " + intText(n)) match
+private widthHolds[N: SiftDecoder & Integer](n: BigInt) -> bool = sift.decodeAll[
+  PullBox[N],
+]("v: " + intText(n)) match
   Ok(rows) -> rows.length == 1 and BigInt(rows(0).v) == n
   Err(_) -> false
 
 // Decodes `v: n` as an `N` and answers whether it was refused as out of range.
-private widthRefuses[N: SiftDecoder & Integer](n: BigInt) -> bool = sift.decodeAll[PullBox[N]]("v: " + intText(n)) match
+private widthRefuses[N: SiftDecoder & Integer](n: BigInt) -> bool = sift.decodeAll[
+  PullBox[N],
+]("v: " + intText(n)) match
   Err(e) -> e.endsWith("v: integer out of range")
   Ok(_) -> false
 
@@ -172,48 +203,88 @@ pullWidths()
 @test("typed depth limit is exact for arrays, maps, tags and references")
 pullDepth()
   val over = "nesting limit exceeded"
-  assert(must(sift.decodeAll[PullBox[Vector[Vector[int]]]]("v: [[1]]", sift.Limits(depth = 2))).length == 1)
-  assert(must(sift.decodeAll[PullBox[Vector[Vector[Vector[int]]]]]("v: [[[1]]]", sift.Limits(depth = 3))).length == 1)
-  assert(
-    failure(sift.decodeAll[PullBox[Vector[Vector[Vector[int]]]]]("v: [[[1]]]", sift.Limits(depth = 2))).endsWith(over)
-  )
+  assert(must(sift.decodeAll[PullBox[Vector[Vector[int]]]](
+      "v: [[1]]",
+      sift.Limits(depth = 2),
+    )).length
+    == 1)
+  assert(must(sift.decodeAll[
+      PullBox[Vector[Vector[Vector[int]]]],
+    ]("v: [[[1]]]", sift.Limits(depth = 3))).length
+    == 1)
+  assert(failure(sift.decodeAll[
+    PullBox[Vector[Vector[Vector[int]]]],
+  ]("v: [[[1]]]", sift.Limits(depth = 2))).endsWith(over))
   assert(failsAlike[PullBox[Vector[Vector[Vector[int]]]]]("v: [[[1]]]", sift.Limits(depth = 2)))
-  assert(must(sift.decodeAll[PullBox[Map[string, Value]]]("v: {a: !t 1}", sift.Limits(depth = 2))).length == 1)
+  assert(must(sift.decodeAll[PullBox[Map[string, Value]]](
+      "v: {a: !t 1}",
+      sift.Limits(depth = 2),
+    )).length
+    == 1)
   assert(failsAlike[PullBox[Map[string, Value]]]("v: {a: !t [1]}", sift.Limits(depth = 2)))
-  assert(
-    must(sift.decodeAll[PullBox[Map[string, Either[int, int]]]]("v: {a: !left 1}", sift.Limits(depth = 2))).length == 1
-  )
-  assert(failsAlike[PullBox[Map[string, Either[Vector[int], int]]]]("v: {a: !left [1]}", sift.Limits(depth = 2)))
+  assert(must(sift.decodeAll[PullBox[Map[string, Either[int, int]]]](
+      "v: {a: !left 1}",
+      sift.Limits(depth = 2),
+    )).length
+    == 1)
+  assert(failsAlike[
+    PullBox[Map[string, Either[Vector[int], int]]],
+  ]("v: {a: !left [1]}", sift.Limits(depth = 2)))
   val ref = "@const a [[1]]\nv: "
-  assert(must(sift.decodeAll[PullBox[Vector[Vector[int]]]](ref + "$a", sift.Limits(depth = 2))).length == 1)
-  assert(must(sift.decodeAll[PullBox[Vector[Vector[Vector[int]]]]](ref + "[$a]", sift.Limits(depth = 3))).length == 1)
-  assert(
-    failure(sift.decodeAll[PullBox[Vector[Vector[Vector[int]]]]](ref + "[$a]", sift.Limits(depth = 2))).endsWith(over)
-  )
+  assert(must(sift.decodeAll[PullBox[Vector[Vector[int]]]](
+      ref + "$a",
+      sift.Limits(depth = 2),
+    )).length
+    == 1)
+  assert(must(sift.decodeAll[
+      PullBox[Vector[Vector[Vector[int]]]],
+    ](ref + "[$a]", sift.Limits(depth = 3))).length
+    == 1)
+  assert(failure(sift.decodeAll[
+    PullBox[Vector[Vector[Vector[int]]]],
+  ](ref + "[$a]", sift.Limits(depth = 2))).endsWith(over))
   assert(failsAlike[PullBox[Vector[Vector[Vector[int]]]]](ref + "[$a]", sift.Limits(depth = 2)))
-  assert(
-    must(sift.decodeAll[PullBox[Vector[Either[int, int]]]]("@const t !left 1\nv: [$t]", sift.Limits(depth = 2))).length
-      == 1
-  )
-  assert(failsAlike[PullBox[Vector[Either[int, int]]]]("@const t !left 1\nv: [$t]", sift.Limits(depth = 1)))
+  assert(must(sift.decodeAll[PullBox[Vector[Either[int, int]]]](
+      "@const t !left 1\nv: [$t]",
+      sift.Limits(depth = 2),
+    )).length
+    == 1)
+  assert(failsAlike[PullBox[Vector[Either[int, int]]]](
+    "@const t !left 1\nv: [$t]",
+    sift.Limits(depth = 1),
+  ))
 
 @test("typed value count limit is exact for values, references and defaults")
 pullCount()
   val over = "expanded value limit exceeded"
   // The key, the array and its two items.
-  assert(must(sift.decodeAll[PullBox[Vector[int]]]("v: [1 2]", sift.Limits(expandedValues = 4))).length == 1)
-  assert(failure(sift.decodeAll[PullBox[Vector[int]]]("v: [1 2]", sift.Limits(expandedValues = 3))).endsWith(over))
+  assert(must(sift.decodeAll[PullBox[Vector[int]]](
+      "v: [1 2]",
+      sift.Limits(expandedValues = 4),
+    )).length
+    == 1)
+  assert(failure(
+    sift.decodeAll[PullBox[Vector[int]]]("v: [1 2]", sift.Limits(expandedValues = 3))
+  ).endsWith(over))
   assert(failsAlike[PullBox[Vector[int]]]("v: [1 2]", sift.Limits(expandedValues = 3)))
   val twice = "@const a [1 2]\nv: [$a $a]"
-  assert(must(sift.decodeAll[PullBox[Vector[Vector[int]]]](twice, sift.Limits(expandedValues = 8))).length == 1)
+  assert(must(sift.decodeAll[PullBox[Vector[Vector[int]]]](
+      twice,
+      sift.Limits(expandedValues = 8),
+    )).length
+    == 1)
   assert(failsAlike[PullBox[Vector[Vector[int]]]](twice, sift.Limits(expandedValues = 7)))
   // A positional value and the three values of the default.
   val fallback = "@schema a:int b=[1 2]\n1 _"
-  assert(must(sift.decodeAll[PullDefaultVector](fallback, sift.Limits(expandedValues = 4))).length == 1)
-  assert(failure(sift.decodeAll[PullDefaultVector](fallback, sift.Limits(expandedValues = 3))).endsWith(over))
+  assert(must(sift.decodeAll[PullDefaultVector](fallback, sift.Limits(expandedValues = 4))).length
+    == 1)
+  assert(failure(
+    sift.decodeAll[PullDefaultVector](fallback, sift.Limits(expandedValues = 3))
+  ).endsWith(over))
   assert(failsAlike[PullDefaultVector](fallback, sift.Limits(expandedValues = 3)))
   // Keys an unknown entry spends count as well: two keys, two values.
-  assert(must(sift.decodeAll[PullBox[int]]("v: 1 w: 2", sift.Limits(expandedValues = 4))).length == 1)
+  assert(must(sift.decodeAll[PullBox[int]]("v: 1 w: 2", sift.Limits(expandedValues = 4))).length
+    == 1)
   assert(failsAlike[PullBox[int]]("v: 1 w: 2", sift.Limits(expandedValues = 3)))
 
 data PullDefaultVector(a: int, b: Vector[int]) derives SiftEncoder, SiftDecoder
@@ -221,7 +292,7 @@ data PullDefaultVector(a: int, b: Vector[int]) derives SiftEncoder, SiftDecoder
 // Every control character a bare word may not hold.
 private pullControls() -> Vector[int]
   val out = Buffer[int]()
-  for b in 0 ..< 0x20
+  for b in 0..<0x20
     if b != 9 and b != 10 and b != 13 then out.addOne(b)
   out.addOne(0x7F)
   out.toVector
@@ -231,14 +302,21 @@ pullControlBytes()
   for b in pullControls()
     val c = char(b).toString
     val message = "raw control character \\u{" + hex(b) + "} in a bare word"
-    for text in ["s: a" + c + "b", "s: a" + c, "s: a n: n" + c + "ull", "s: a u" + c + "k: 1", "s: a k: [x" + c + "]"]
+    for text in [
+      "s: a" + c + "b",
+      "s: a" + c,
+      "s: a n: n" + c + "ull",
+      "s: a u" + c + "k: 1",
+      "s: a k: [x" + c + "]",
+    ]
       assert(failure(sift.decodeAll[PullNote](text)).contains(message))
       assert(failsAlike[PullNote](text))
     assert(failsAlike[PullNote]("s: a n: !some" + c + " 1"))
     assert(failsAlike[PullNote]("@const k 1\ns: a n: $k" + c))
     assert(failsAlike[PullNote]("@schema s n\na" + c + " 1"))
   assert(must(sift.decodeAll[PullNote]("s: a\tn: null")) == [PullNote("a", None)])
-  assert(must(sift.decodeAll[PullNote]("s: \"a\\u{1}b\" n: 3")) == [PullNote("a" + char(1).toString + "b", Some(3))])
+  assert(must(sift.decodeAll[PullNote]("s: \"a\\u{1}b\" n: 3"))
+    == [PullNote("a" + char(1).toString + "b", Some(3))])
 
 @test("fromValue decodes a value tree and refuses one of the wrong shape")
 pullFromValue()
@@ -248,9 +326,11 @@ pullFromValue()
   assert(sift.fromValue[PullAnimal](animal.toSift()) == Ok(animal))
   val t = PullTuples((1, "a"), (1, 2, 3, 4, 5, "z"))
   assert(sift.fromValue[PullTuples](t.toSift()) == Ok(t))
-  assert(sift.fromValue[PullPoint](sift.Obj([(sift.Text("x"), sift.Integer(1))])) == Err("missing y"))
+  assert(sift.fromValue[PullPoint](sift.Obj([(sift.Text("x"), sift.Integer(1))]))
+    == Err("missing y"))
   assert(sift.fromValue[PullPoint](sift.Integer(1)) == Err("expected object"))
-  assert(sift.fromValue[PullBox[i8]](sift.Obj([(sift.Text("v"), sift.Integer(128))])) == Err("v: integer out of range"))
+  assert(sift.fromValue[PullBox[i8]](sift.Obj([(sift.Text("v"), sift.Integer(128))]))
+    == Err("v: integer out of range"))
   for row in must(sift.parse("x: 1 y: 2\n3 4"))
     assert(sift.fromValue[PullPoint](row).isOk)
 
@@ -350,7 +430,7 @@ pullTextErrors()
     "x: 1 y: 2\nx: 1e999 y: 2",
     "@schema x:int y:int\n1 \"a\"",
     "x: 1 y: {a: 1",
-    "x: 1 y: 2 z: \"\"\"a\nb\"\"\"\nx: 1 y: 2 }"
+    "x: 1 y: 2 z: \"\"\"a\nb\"\"\"\nx: 1 y: 2 }",
   ]
   for text in texts
     val expected = failure(sift.parse(text))
@@ -371,7 +451,10 @@ pullErrorFormat()
   // A record that is not a `PullPoint`, on one line and on the last of the three lines it spans.
   for (decodeError, decodeMessage) in [
     ("x: 1 y: 2\nx: bad y: 2", "line 2, column 8: x: expected integer or !bigint"),
-    ("x: 1 y: 2\nz: \"\"\"a\nb\"\"\" x: bad y: 2", "line 3, column 13: x: expected integer or !bigint")
+    (
+      "x: 1 y: 2\nz: \"\"\"a\nb\"\"\" x: bad y: 2",
+      "line 3, column 13: x: expected integer or !bigint",
+    ),
   ]
     assertEq(pullNextAsError(decodeError), decodeMessage)
     assertEq(pullPushError(decodeError, true), decodeMessage)

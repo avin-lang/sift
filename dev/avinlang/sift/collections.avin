@@ -27,7 +27,7 @@ private entriesOf[K: SiftEncoder, A: SiftEncoder](items: Iterator[(K, A)]) -> Va
 private entriesInto[
     K: SiftDecoder,
     A: SiftDecoder,
-    M: Map[K, A]
+    M: Map[K, A],
 ](r: SiftPull, out: Builder[(K, A), M]) -> Result[M, string]
   var i = 0
   if r.beginObject()?
@@ -71,7 +71,8 @@ impl[A: SiftEncoder] SiftEncoder for ArraySeq[A]
   toSift() -> Value = itemsOf(self)
 
 impl[A: SiftDecoder] SiftDecoder for ArraySeq[A]
-  static decode(r: SiftPull) -> Result[ArraySeq[A], string] = decodeItems(r, ArraySeq.newBuilder[A]())
+  static decode(r: SiftPull) -> Result[ArraySeq[A], string] =
+    decodeItems(r, ArraySeq.newBuilder[A]())
 
 impl[A: SiftEncoder] SiftEncoder for Buffer[A]
   toSift() -> Value = itemsOf(self)
@@ -101,7 +102,8 @@ impl[A: SiftEncoder] SiftEncoder for OrderedSet[A]
   toSift() -> Value = itemsOf(self)
 
 impl[A: SiftDecoder] SiftDecoder for OrderedSet[A]
-  static decode(r: SiftPull) -> Result[OrderedSet[A], string] = decodeItems(r, OrderedSet.newBuilder[A]())
+  static decode(r: SiftPull) -> Result[OrderedSet[A], string] =
+    decodeItems(r, OrderedSet.newBuilder[A]())
 
 impl[A: SiftEncoder] SiftEncoder for SeqSet[A]
   toSift() -> Value = itemsOf(self)
@@ -119,25 +121,29 @@ impl[K: SiftEncoder, A: SiftEncoder] SiftEncoder for HashMap[K, A]
   toSift() -> Value = entriesOf(self.iterator())
 
 impl[K: SiftDecoder, A: SiftDecoder] SiftDecoder for HashMap[K, A]
-  static decode(r: SiftPull) -> Result[HashMap[K, A], string] = entriesInto(r, HashMap.newBuilder[K, A]())
+  static decode(r: SiftPull) -> Result[HashMap[K, A], string] =
+    entriesInto(r, HashMap.newBuilder[K, A]())
 
 impl[K: SiftEncoder, A: SiftEncoder] SiftEncoder for TreeMap[K, A]
   toSift() -> Value = entriesOf(self.iterator())
 
 impl[K: SiftDecoder & Ord, A: SiftDecoder] SiftDecoder for TreeMap[K, A]
-  static decode(r: SiftPull) -> Result[TreeMap[K, A], string] = entriesInto(r, TreeMap.newBuilder[K, A]())
+  static decode(r: SiftPull) -> Result[TreeMap[K, A], string] =
+    entriesInto(r, TreeMap.newBuilder[K, A]())
 
 impl[K: SiftEncoder, A: SiftEncoder] SiftEncoder for OrderedMap[K, A]
   toSift() -> Value = entriesOf(self.iterator())
 
 impl[K: SiftDecoder, A: SiftDecoder] SiftDecoder for OrderedMap[K, A]
-  static decode(r: SiftPull) -> Result[OrderedMap[K, A], string] = entriesInto(r, OrderedMap.newBuilder[K, A]())
+  static decode(r: SiftPull) -> Result[OrderedMap[K, A], string] =
+    entriesInto(r, OrderedMap.newBuilder[K, A]())
 
 impl[K: SiftEncoder, A: SiftEncoder] SiftEncoder for SeqMap[K, A]
   toSift() -> Value = entriesOf(self.iterator())
 
 impl[K: SiftDecoder, A: SiftDecoder] SiftDecoder for SeqMap[K, A]
-  static decode(r: SiftPull) -> Result[SeqMap[K, A], string] = entriesInto(r, SeqMap.newBuilder[K, A]())
+  static decode(r: SiftPull) -> Result[SeqMap[K, A], string] =
+    entriesInto(r, SeqMap.newBuilder[K, A]())
 
 impl[A: SiftEncoder] SiftEncoder for Seq[A]
   toSift() -> Value = itemsOf(self)

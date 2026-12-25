@@ -61,7 +61,10 @@ invalidLayoutNames()
 @test("writer spells nullable types and explicit null defaults distinctly")
 nullableSpelling()
   val w = sift.SiftWriter()
-  val fields = [Field("a", "number", true, Some(sift.Null)), Field("b", "string", true, Some(sift.Text("null")))]
+  val fields = [
+    Field("a", "number", true, Some(sift.Null)),
+    Field("b", "string", true, Some(sift.Text("null"))),
+  ]
   val header = must(w.define(fields, "layout"))
   assertEq(header, "@schema layout = a:number?=null b:string?=\"null\"\n")
   val use = must(w.use("layout"))
@@ -85,15 +88,19 @@ badMultiline()
 @test("quoted reserved values never trigger directives or references")
 reserved()
   val tokens = [
-    "@schema", "@use", "@const", "$x", "true", "false", "null", "1e999", "0x01", "!custom", "_", "a:b", "#",
-    "2024-01-01"
+    "@schema", "@use", "@const", "$x", "true", "false", "null", "1e999", "0x01", "!custom", "_",
+    "a:b", "#", "2024-01-01"
   ]
   for text in tokens
     val item = sift.Obj([(sift.Text(text), sift.Text(text))])
     assert(must(sift.parse(must(sift.write([item, item], running = true)))) == [item, item])
 
 // Whether `text` fails to parse under `limits` with an error ending in `message`.
-private failsWith(text: string, limits: sift.Limits, message: string) -> bool = sift.parse(text, limits) match
+private failsWith(
+    text: string,
+    limits: sift.Limits,
+    message: string,
+) -> bool = sift.parse(text, limits) match
   Err(e) -> e.endsWith(message)
   Ok(_) -> false
 

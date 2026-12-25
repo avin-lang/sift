@@ -39,54 +39,66 @@ edgesreal()
 edgesBigDecimal()
   edges[BigDecimal](
     ["0d", "-0.0000000000000000001d", "99999999999999999999.0000000000000000001d"],
-    ["0", "0.0", "\"1d\"", "null"]
+    ["0", "0.0", "\"1d\"", "null"],
   )
 
 @test("Date wire boundaries and incompatible values")
 edgesDate()
-  edges[Date](["0000-02-29", "2000-02-29", "-0001-12-31"], ["1900-02-29", "2023-13-01", "2023-01-00", "\"2023-01-01\""])
+  edges[Date](
+    ["0000-02-29", "2000-02-29", "-0001-12-31"],
+    ["1900-02-29", "2023-13-01", "2023-01-00", "\"2023-01-01\""],
+  )
 
 @test("Instant wire boundaries and incompatible values")
 edgesInstant()
   edges[Instant](
     ["1970-01-01T00:00:00Z", "1999-12-31T23:59:59.999999-04:00"],
-    ["2024-01-01", "2024-01-01T12:00:60Z", "2024-01-01T12:00:00.1234567Z"]
+    ["2024-01-01", "2024-01-01T12:00:60Z", "2024-01-01T12:00:00.1234567Z"],
   )
 
 @test("Duration wire boundaries and incompatible values")
 edgesDuration()
   edges[Duration](
     ["0us", "-9223372036854775808us", "9223372036854775807us"],
-    ["0", "0.5s", "9223372036854775808us", "-9223372036854775809us"]
+    ["0", "0.5s", "9223372036854775808us", "-9223372036854775809us"],
   )
 
 @test("Time wire boundaries and incompatible values")
 edgesTime()
-  edges[Time](["!time \"00:00\"", "!time \"23:59:59.999999\""], ["!time \"24:00\"", "!time \"23:59:60\"", "\"00:00\""])
+  edges[Time](
+    ["!time \"00:00\"", "!time \"23:59:59.999999\""],
+    ["!time \"24:00\"", "!time \"23:59:60\"", "\"00:00\""],
+  )
 
 @test("DateTime wire boundaries and incompatible values")
 edgesDateTime()
   edges[DateTime](
     ["!datetime \"2024-02-29T23:59:59.999999\""],
-    ["!datetime \"2023-02-29T00:00\"", "!datetime \"2000-01-01T00:00Z\""]
+    ["!datetime \"2023-02-29T00:00\"", "!datetime \"2000-01-01T00:00Z\""],
   )
 
 @test("Period wire boundaries and incompatible values")
 edgesPeriod()
-  edges[Period](["!period P0D", "!period P-1Y2M-4D"], ["!period P", "!period P2147483648D", "!period P1D1M"])
+  edges[Period](
+    ["!period P0D", "!period P-1Y2M-4D"],
+    ["!period P", "!period P2147483648D", "!period P1D1M"],
+  )
 
 @test("Zoned wire boundaries and incompatible values")
 edgesZoned()
   edges[Zoned](
     ["!zoned \"2000-01-01T01:02:03+05:30\""],
-    ["!zoned \"2024-01-01T00:00\"", "!zoned \"2024-01-01T00:00+66:00\""]
+    ["!zoned \"2024-01-01T00:00\"", "!zoned \"2024-01-01T00:00+66:00\""],
   )
 
 @test("Uuid wire boundaries and incompatible values")
 edgesUuid()
   edges[Uuid](
-    ["!uuid \"00000000-0000-0000-0000-000000000000\"", "!uuid \"ffffffff-ffff-ffff-ffff-ffffffffffff\""],
-    ["!uuid \"ffffffff-ffff-ffff-ffff-fffffffffffz\"", "!uuid \"\""]
+    [
+      "!uuid \"00000000-0000-0000-0000-000000000000\"",
+      "!uuid \"ffffffff-ffff-ffff-ffff-ffffffffffff\"",
+    ],
+    ["!uuid \"ffffffff-ffff-ffff-ffff-fffffffffffz\"", "!uuid \"\""],
   )
 
 @test("unit wire boundaries and incompatible values")
@@ -119,7 +131,10 @@ edgesEitherstringint()
 
 @test("BigInt wire boundaries and incompatible values")
 edgesBigInt()
-  edges[BigInt](["!bigint \"-9223372036854775809\"", "9223372036854775807"], ["!bigint \"1e9\"", "!bigint false", "0d"])
+  edges[BigInt](
+    ["!bigint \"-9223372036854775809\"", "9223372036854775807"],
+    ["!bigint \"1e9\"", "!bigint false", "0d"],
+  )
 
 @test("i1 refuses both overflows and non-integer values")
 rangei1()
@@ -141,20 +156,23 @@ rangeint()
 rangelong()
   edges[long](
     ["-9223372036854775808", "9223372036854775807"],
-    ["!bigint \"-9223372036854775809\"", "!bigint \"9223372036854775808\"", "true", "0.0", "null"]
+    ["!bigint \"-9223372036854775809\"", "!bigint \"9223372036854775808\"", "true", "0.0", "null"],
   )
 
 @test("i128 refuses both overflows and non-integer values")
 rangei128()
   edges[i128](
-    ["!bigint \"-170141183460469231731687303715884105728\"", "!bigint \"170141183460469231731687303715884105727\""],
+    [
+      "!bigint \"-170141183460469231731687303715884105728\"",
+      "!bigint \"170141183460469231731687303715884105727\"",
+    ],
     [
       "!bigint \"-170141183460469231731687303715884105729\"",
       "!bigint \"170141183460469231731687303715884105728\"",
       "true",
       "0.0",
-      "null"
-    ]
+      "null",
+    ],
   )
 
 @test("i256 refuses both overflows and non-integer values")
@@ -162,15 +180,15 @@ rangei256()
   edges[i256](
     [
       "!bigint \"-57896044618658097711785492504343953926634992332820282019728792003956564819968\"",
-      "!bigint \"57896044618658097711785492504343953926634992332820282019728792003956564819967\""
+      "!bigint \"57896044618658097711785492504343953926634992332820282019728792003956564819967\"",
     ],
     [
       "!bigint \"-57896044618658097711785492504343953926634992332820282019728792003956564819969\"",
       "!bigint \"57896044618658097711785492504343953926634992332820282019728792003956564819968\"",
       "true",
       "0.0",
-      "null"
-    ]
+      "null",
+    ],
   )
 
 @test("Set duplicate inputs collapse with destination ordering")

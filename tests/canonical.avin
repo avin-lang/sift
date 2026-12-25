@@ -13,14 +13,17 @@ equivalentRecords()
   for input in [
     "id: 1 name: Alice active: true",
     "name: \"Alice\" active: true id: 0x01",
-    "active:true\tid:01 name:Alice # comment\r\n"
+    "active:true\tid:01 name:Alice # comment\r\n",
   ]
     golden(input, "active: true id: 1 name: Alice\n")
 
 @test("directives and running layouts resolve before keys are sorted")
 expandedRecords()
   val input = "@version 1\n@meta source: app\n@const user Alice\n@schema u = id:int name:string active:bool=true\n@use u\n0x01 $user\n2 Bob false\n@schema\nz: 3 a: x\n4 y"
-  golden(input, "active: true id: 1 name: Alice\nactive: false id: 2 name: Bob\n" + "a: x z: 3\na: y z: 4\n")
+  golden(
+    input,
+    "active: true id: 1 name: Alice\nactive: false id: 2 name: Bob\n" + "a: x z: 3\na: y z: 4\n",
+  )
   assert(not sift.canonicalize("@use unknown\n1").isOk)
   assert(not sift.canonicalize("@schema u n:int\n@use u\n7").isOk)
   assertEq(must(sift.canonicalize("@schema u = n:int\n@use u\n7")), "n: 7\n")
@@ -36,7 +39,7 @@ controlCanonical()
 recursiveCanonical()
   golden(
     "z: [{z: 1 a: 2} {b: 3 a: 0}] a: !money {value: 1.00d currency: CAD}",
-    "a: !money {currency: CAD value: 1d} z: [{a: 2 z: 1} {a: 0 b: 3}]\n"
+    "a: !money {currency: CAD value: 1d} z: [{a: 2 z: 1} {a: 0 b: 3}]\n",
   )
 
 @test("UTF-8 key order precedes quoting and preserves distinct Unicode spellings")
@@ -47,14 +50,14 @@ unicodeOrder()
 mixedKeys()
   golden(
     "m: {\"1\": s 1d: d 1.0: r true: y 2: b null: n 10: a}",
-    "m: {true: y 1d: d 10: a 2: b null: n 1.0: r \"1\": s}\n"
+    "m: {true: y 1d: d 10: a 2: b null: n 1.0: r \"1\": s}\n",
   )
 
 @test("canonical scalars normalize offsets scales signs and duration units")
 scalarTokens()
   golden(
     "x: [+001 0xFF -0.0 1.00 1e6 0.000001 1.2300d -0.00d 1200.0d 1h b64\"YQ==\" 2024-03-01T01:00:00.120000+02:00]",
-    "x: [1 255 0.0 1.0 1e6 1e-6 1.23d 0d 1200d 3600000000us b64\"YQ==\" 2024-02-29T23:00:00.12Z]\n"
+    "x: [1 255 0.0 1.0 1e6 1e-6 1.23d 0d 1200d 3600000000us b64\"YQ==\" 2024-02-29T23:00:00.12Z]\n",
   )
 
 @test("multiline content becomes escaped text and one LF")
@@ -62,7 +65,7 @@ oneLine()
   golden("x: \"\"\"one\r\ntwo\t#\"\"\"\r\n", "x: \"one\\r\\ntwo\\t#\"\n")
   golden(
     "x: [\"a@example.org\" \"1\" \"null\" \"hello\" \"@use\" \"$x\" \"_\" \"\" \"#\" \"a:b\"]",
-    "x: [a@example.org \"1\" \"null\" hello \"@use\" \"$x\" \"_\" \"\" \"#\" \"a:b\"]\n"
+    "x: [a@example.org \"1\" \"null\" hello \"@use\" \"$x\" \"_\" \"\" \"#\" \"a:b\"]\n",
   )
 
 @test("empty streams and records remain distinct")
@@ -104,17 +107,35 @@ typedCanonical()
   val p = Pipe()
   must(sift.SiftWriter(canonical = true).send(p, v))
   assert(p.bytes.toVector == expected.utf8.toVector)
-  assertEq(must(sift.codec[Event]().encode(v, canonical = true)), "value: {" + expected.stripSuffix("\n") + "}\n")
+  assertEq(
+    must(sift.codec[Event]().encode(v, canonical = true)),
+    "value: {" + expected.stripSuffix("\n") + "}\n",
+  )
 
 @test("canonical real spelling is positional or scientific by length, whatever toString's layout")
 realSpelling()
   for pair in [
-    ("1e21", "1e21"), ("1e300", "1e300"), ("5e-324", "5e-324"),
-    ("2.220446049250313e-16", "2.220446049250313e-16"), ("-6.02e23", "-6.02e23"),
-    ("1e16", "1e16"), ("9999999999999998.0", "9999999999999998.0"), ("1e-5", "1e-5"),
-    ("0.0001", "1e-4"), ("3.0", "3.0"), ("-0.0", "0.0"), ("100.0", "1e2"), ("10.0", "1e1"), ("12.0", "12.0"),
-    ("1000.0", "1e3"), ("0.00012", "1.2e-4"), ("0.001", "1e-3"), ("0.01", "0.01"), ("-1.5e-7", "-1.5e-7"),
-    ("123456.789", "123456.789"), ("1.7976931348623157e308", "1.7976931348623157e308")
+    ("1e21", "1e21"),
+    ("1e300", "1e300"),
+    ("5e-324", "5e-324"),
+    ("2.220446049250313e-16", "2.220446049250313e-16"),
+    ("-6.02e23", "-6.02e23"),
+    ("1e16", "1e16"),
+    ("9999999999999998.0", "9999999999999998.0"),
+    ("1e-5", "1e-5"),
+    ("0.0001", "1e-4"),
+    ("3.0", "3.0"),
+    ("-0.0", "0.0"),
+    ("100.0", "1e2"),
+    ("10.0", "1e1"),
+    ("12.0", "12.0"),
+    ("1000.0", "1e3"),
+    ("0.00012", "1.2e-4"),
+    ("0.001", "1e-3"),
+    ("0.01", "0.01"),
+    ("-1.5e-7", "-1.5e-7"),
+    ("123456.789", "123456.789"),
+    ("1.7976931348623157e308", "1.7976931348623157e308"),
   ]
     val expected = "x: " + pair.1 + "\n"
     val actual = must(sift.canonicalize("x: " + pair.0))
@@ -129,7 +150,7 @@ canonicalFloats()
     long(1),
     long(-9223372036854775807),
     long(0x7fefffffffffffff),
-    long(0x0010000000000000)
+    long(0x0010000000000000),
   ]
     val x = real.fromBits(bits)
     val c = sift.codec[real]()

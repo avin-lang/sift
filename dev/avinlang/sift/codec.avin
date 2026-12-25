@@ -13,7 +13,8 @@ trait SiftEncoder
 // The value of a field absent from the input is the core's `Missable` answer for its type.
 trait SiftDecoder: Missable
   static decode(r: SiftPull) -> Result[Self, string]
-  static decodeArray(r: SiftPull) -> Result[Array[Self], string] = Ok(Vector[Self].decode(r)?.toArray())
+  static decodeArray(r: SiftPull) -> Result[Array[Self], string] =
+    Ok(Vector[Self].decode(r)?.toArray())
 
 data SiftKey(name: string)
 impl Annotation for SiftKey
@@ -23,14 +24,17 @@ impl Annotation for SiftTag
 
 object SiftOmit: Annotation
 
-private discriminator(t: TypeShape) -> string = t.annotation[SiftTag]().map(a -> a.name).getOrElse("type")
-private label(v: VariantShape) -> string = v.annotation[SiftKey]().map(a -> a.name).getOrElse(v.name)
+private discriminator(t: TypeShape) -> string =
+  t.annotation[SiftTag]().map(a -> a.name).getOrElse("type")
+
+private label(v: VariantShape) -> string =
+  v.annotation[SiftKey]().map(a -> a.name).getOrElse(v.name)
 
 private key(f: FieldShape) -> string = f.annotation[SiftKey]().map(a -> a.name).getOrElse(f.name)
 
 encode[A: SiftEncoder](
     a: A,
-    canonical: bool = false
+    canonical: bool = false,
 ) -> Result[string, string] = SiftWriter(canonical = canonical).write(a.toSift())
 
 // The one data record of `text` decoded to an `A`; directives and comments may surround it. An

@@ -13,7 +13,7 @@ nestedBranches()
     None,
     Some(Ok(Left(5))),
     Some(Ok(Right("hello"))),
-    Some(Err("oops"))
+    Some(Err("oops")),
   ]
   assert(box.item(0)("a") == expected)
   assert(box.item(1)("b").isEmpty)
@@ -45,7 +45,10 @@ constantGeneric()
   val item = must(sift.decode[Envelope[Nested]](text)).item
   assertEq(must(sift.codec[Nested]().encode(item)), "value: [{x: [!ok !left 17]}]\n")
 
-data TwoNames(@SiftKey("id") first: int, @SiftKey("id") second: int) derives SiftEncoder, SiftDecoder
+data TwoNames(
+    @SiftKey("id") first: int,
+    @SiftKey("id") second: int,
+) derives SiftEncoder, SiftDecoder
 
 @test("two derived fields cannot silently consume one key")
 fieldCollision()
@@ -72,7 +75,8 @@ tagCollision()
 
 @test("unknown fields skip deep structures without affecting known defaults")
 extraFields()
-  val dataRow = "future: {payload: [!other {value: null}]} actions: [{id: 3 type: Login other: []}] user: Ana"
+  val dataRow =
+    "future: {payload: [!other {value: null}]} actions: [{id: 3 type: Login other: []}] user: Ana"
   assert(must(sift.decode[Event](dataRow)) == Event("Ana", [Login(3)], None))
 
 @test("typed decode from a manually constructed tree rejects duplicate field keys")
@@ -91,7 +95,7 @@ import dev.avinlang.sift.SiftOmit
 
 data Cached(
     @SiftKey("name") current: string,
-    @SiftOmit @ SiftKey("name") old: string = "unset"
+    @SiftOmit @ SiftKey("name") old: string = "unset",
 ) derives SiftEncoder, SiftDecoder
 
 @test("omitted fields never claim a wire name")
@@ -101,7 +105,10 @@ omittedCollision()
   assertEq(obj.old, "unset")
   assertEq(must(sift.encode(obj)), "name: new\n")
 
-data Keyed(@SiftKey("1") one: string, @SiftKey("null") missing: bool) derives SiftEncoder, SiftDecoder
+data Keyed(
+    @SiftKey("1") one: string,
+    @SiftKey("null") missing: bool,
+) derives SiftEncoder, SiftDecoder
 
 @test("derived fields use string keys even beside scalar lookalikes")
 keyKinds()

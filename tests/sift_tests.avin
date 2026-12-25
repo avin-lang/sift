@@ -4,7 +4,8 @@ import dev.avinlang.sift
 
 @test("mixed stream")
 mixed()
-  val rows = sift.parse("@schema user = id:int name:string\n@use user\n1 Alice\n@schema\nevent: shutdown")
+  val rows =
+    sift.parse("@schema user = id:int name:string\n@use user\n1 Alice\n@schema\nevent: shutdown")
   if rows is Err(e) then fail(e)
   assertEq(rows.toOption.get.length, 2)
 
@@ -22,7 +23,7 @@ data Event(
     @SiftKey("user") name: string,
     actions: Vector[Action],
     note: Option[string],
-    count: int = 1
+    count: int = 1,
 ) derives Eq, SiftEncoder, SiftDecoder
 
 must[A](r: Result[A, string]) -> A = r match
@@ -49,7 +50,10 @@ literals()
 @test("writer schemas and defaults")
 schemas()
   val w = sift.SiftWriter()
-  val header = must(w.define([Field("id", "int"), Field("active", "bool", false, Some(sift.Bool(true)))], "user"))
+  val header = must(w.define(
+    [Field("id", "int"), Field("active", "bool", false, Some(sift.Bool(true)))],
+    "user",
+  ))
   val line = must(w.use("user")) + must(w.write(sift.Obj([(sift.Text("id"), sift.Integer(2))])))
   assert(must(sift.parse(header + line))(0).get("active") == Some(sift.Bool(true)))
 
@@ -57,14 +61,14 @@ data Packet(
     values: Map[int, string],
     payload: Array[byte],
     numbers: List[int],
-    cost: BigDecimal
+    cost: BigDecimal,
 ) derives SiftEncoder, SiftDecoder
 
 @test("native map keys, binary, list and decimal")
 packet()
-  val p = must(
-    sift.decode[Packet]("values: {200: OK 404: \"Not Found\"} payload: b64\"SGVsbG8=\" numbers: [3 4] cost: 19.99d")
-  )
+  val p = must(sift.decode[Packet](
+    "values: {200: OK 404: \"Not Found\"} payload: b64\"SGVsbG8=\" numbers: [3 4] cost: 19.99d"
+  ))
   val q = must(sift.decode[Packet](must(sift.encode(p))))
   assert(q.values.get(404) == Some("Not Found"))
   assertEq(q.payload.length, 5)
@@ -80,7 +84,8 @@ stream()
   assert(r.metadata.get("source") == Some(sift.Text("server01")))
   must(r.push("@const delay 30s"))
   assert(must(r.push("body: \"\"\"a#")) == None)
-  val row = must(r.push("b\"\"\" wait: $delay price: !money \"19 CAD\" codes: {1: a \"1\": b} # ok")).get
+  val row =
+    must(r.push("b\"\"\" wait: $delay price: !money \"19 CAD\" codes: {1: a \"1\": b} # ok")).get
   assert(row.get("body") == Some(sift.Text("a#\nb")))
   assert(row.get("wait").get.kind == "duration")
   assert(row.get("price").get.kind == "tag")
@@ -89,11 +94,7 @@ stream()
 
 @test("schema composition, null and omission")
 composition()
-  val rows = must(
-    sift.parse(
-      "@schema base = id:int at:timestamp\n@schema event = ...base action:string? count:int=5\n@use event\n1 2026-12-14T19:00:00Z null\n@schema\nname: end"
-    )
-  )
+  val rows = must(sift.parse("@schema base = id:int at:timestamp\n@schema event = ...base action:string? count:int=5\n@use event\n1 2026-12-14T19:00:00Z null\n@schema\nname: end"))
   assert(rows(0).get("count") == Some(sift.Integer(5)))
   assert(rows(0).get("action") == Some(sift.Null))
   assertEq(rows.length, 2)
@@ -116,7 +117,7 @@ bad()
     "@schema x:int=oops",
     "@schema x:int\n1 2",
     "@schema x:int\nnull",
-    "x: \"\\z\""
+    "x: \"\\z\"",
   ]
     if sift.parse(s).isOk then fail("accepted " + s)
   assert(not sift.parse("x: [[1]]", sift.Limits(depth = 1)).isOk)
@@ -131,7 +132,7 @@ roundTrip()
     "{}",
     "a: 0.12345678901234567",
     "a: -4ms",
-    "a: 1e3"
+    "a: 1e3",
   ]
   for input in inputs
     val rows = must(sift.parse(input))
@@ -147,7 +148,8 @@ data Branch[A](label: A, children: Vector[Branch[A]]) derives SiftEncoder, SiftD
 
 @test("native time values and generic recursive products")
 native()
-  val w = must(sift.decode[Window]("day: 2026-12-14 start: 2026-12-14T19:00:00.123456Z length: 30s"))
+  val w =
+    must(sift.decode[Window]("day: 2026-12-14 start: 2026-12-14T19:00:00.123456Z length: 30s"))
   assert(must(sift.decode[Window](must(sift.encode(w)))) == w)
   val b = Branch("a", [Branch("b", Vector.empty[Branch[string]]())])
   val tree = must(sift.decode[Branch[string]](must(sift.encode(b))))
@@ -162,7 +164,7 @@ bounds()
     "x: {1: x 0x1: y}",
     "x: 0x-1",
     "x: 1.2.3",
-    "x: 2026-12-14T19:12:34.1234567Z"
+    "x: 2026-12-14T19:12:34.1234567Z",
   ]
     if sift.parse(s).isOk then fail("accepted " + s)
 
@@ -221,10 +223,14 @@ classes()
 @test("anonymous partial typing, escaped defaults and small limits")
 anonymous()
   val w = sift.SiftWriter()
-  val header = must(w.define([Field("name"), Field("word", "string", false, Some(sift.Text("two words")))]))
+  val header =
+    must(w.define([Field("name"), Field("word", "string", false, Some(sift.Text("two words")))]))
   val line = must(w.write(sift.Obj([(sift.Text("name"), sift.Text("true"))])))
   val rows = must(sift.parse(header + line))
   assert(rows(0).get("word") == Some(sift.Text("two words")))
   assert(rows(0).get("name") == Some(sift.Text("true")))
   assert(not w.write(sift.Obj([(sift.Text("extra"), sift.Null)])).isOk)
-  assert(not sift.SiftWriter().write(sift.Obj([(sift.Text("x"), sift.Null), (sift.Text("x"), sift.Null)])).isOk)
+  assert(not sift.SiftWriter().write(sift.Obj([
+    (sift.Text("x"), sift.Null),
+    (sift.Text("x"), sift.Null),
+  ])).isOk)

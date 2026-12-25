@@ -26,7 +26,9 @@ explicitSelection()
 
 @test("attached equals is a field default, including on the first field")
 attachedDefault()
-  val rows = must(sift.parse("@schema name=guest id:int\n_ 7\n@schema flags = active:bool=true\n@use flags\n_"))
+  val rows = must(
+    sift.parse("@schema name=guest id:int\n_ 7\n@schema flags = active:bool=true\n@use flags\n_")
+  )
   assert(rows(0).get("name") == Some(sift.Text("guest")))
   assert(rows(1).get("active") == Some(sift.Bool(true)))
 
@@ -49,7 +51,7 @@ brokenNames()
     "@schema 2bad = x",
     "@schema a:int = x",
     "@schema name = = x",
-    "@schema name = x x"
+    "@schema name = x x",
   ]
     if r.push(s).isOk then fail("accepted " + s)
   assert(not r.push("@use name").isOk)
@@ -62,7 +64,10 @@ private rejects(text: string, message: string)
 
 @test("the @name and @- schema markers are errors that point at the = spelling")
 removedMarkers()
-  rejects("@schema @user id:int name:string\n@use user\n1 Alice", "name a schema with `@schema name = fields`")
+  rejects(
+    "@schema @user id:int name:string\n@use user\n1 Alice",
+    "name a schema with `@schema name = fields`",
+  )
   rejects("@schema @- id name:string\n1 Alice", "name a schema with `@schema name = fields`")
   rejects("@schema @user", "name a schema with `@schema name = fields`")
   rejects("@schema @", "name a schema with `@schema name = fields`")
