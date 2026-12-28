@@ -1,0 +1,58 @@
+module tests
+
+import dev.avinlang.sift
+import dev.avinlang.sift.{SiftEncoder, SiftDecoder}
+import avin.threads.{scope, spawn}
+
+// Everything a program calls to read or write works in a thread of its own: no mutable value at
+// module level is reached. A function here that reached one would not compile.
+
+data ThreadRow(id: int, name: string, tags: Vector[string]) derives Eq, SiftEncoder, SiftDecoder
+
+private rowsText(n: int) -> string =
+  (0..<n).map(i -> s"id: $i name: \"row $i\" tags: [a \"b c\"]").mkString("\n")
+
+private readRows(n: int) -> Result[Vector[ThreadRow], string] =
+  sift.decodeAll[ThreadRow](rowsText(n))
+
+@test("a scope's threads parse, decode, encode and canonicalize")
+scopeThreads()
+  val text = rowsText(3)
+  val answers = scope(s ->
+    val parsed = s.spawn(() -> sift.parse(text))
+    val decoded = s.spawn(() -> sift.decodeAll[ThreadRow](text))
+    val encoded = s.spawn(() -> sift.encode(ThreadRow(1, "a b", ["x"])))
+    val canonical = s.spawn(() -> sift.canonicalize(text))
+    (parsed.join(), decoded.join(), encoded.join(), canonical.join()))
+  assertEq(must(answers.0), must(sift.parse(text)))
+  assertEq(must(answers.1).map(r -> r.name), ["row 0", "row 1", "row 2"])
+  assertEq(must(sift.decode[ThreadRow](must(answers.2))), ThreadRow(1, "a b", ["x"]))
+  assertEq(must(answers.3), must(sift.canonicalize(text)))
+
+@test("a plain thread reads a stream and a schema's rows")
+plainThread()
+  val text = "@schema id:int name:string\n1 Zoë\n2 \"a: b\"\n"
+  val read = spawn(() ->
+    val input = sift.SiftInput(SplitInput(text.utf8, 7))
+    val first = input.next()
+    val second = input.next()
+    (first, second, input.next()))
+  val rows = read.join()
+  assertEq(must(rows.0).get.get("name"), Some(sift.Text("Zoë")))
+  assertEq(must(rows.1).get.get("name"), Some(sift.Text("a: b")))
+  assertEq(must(rows.2), None)
+
+@test("an error in a thread is located as it is outside one")
+threadError()
+  val text = "a: 1\nb: [1 2"
+  val inside = spawn(() -> sift.parse(text)).join()
+  assertEq(inside, sift.parse(text))
+  assert(not inside.isOk)
+
+@test("many threads read at once and each has its own answer")
+manyThreads()
+  val sizes = scope(s ->
+    val running = (1..16).toVector
+      .map(n -> s.spawn(() -> readRows(n * 20).map(rows -> rows.length)))
+    running.map(t -> must(t.join())))
+  assertEq(sizes, (1..16).toVector.map(n -> n * 20))

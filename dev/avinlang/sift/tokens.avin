@@ -26,10 +26,12 @@ private classOf(b: int) -> int
   if isControl(b) then return ControlByte
   WordByte
 
-private val byteClasses: Array[int] = Array.tabulate[int](256, classOf)
+// The class of each byte value, as a string whose byte at offset `b` is the class of `b`: a thread may
+// reach a module-level value only when it is immutable, and a string's bytes are read directly.
+private val byteClasses: string = (0..<256).map(b -> char(classOf(b)).toString).mkString("")
 
 // The class of the byte at offset `i` of `s`.
-private byteClass(s: string, i: int) -> int = byteClasses(int(s.byteAt(i)))
+private byteClass(s: string, i: int) -> int = int(byteClasses.byteAt(int(s.byteAt(i))))
 
 // Whether a byte of class `k` continues a bare word rather than ending it: a control character
 // continues it only to be rejected.
